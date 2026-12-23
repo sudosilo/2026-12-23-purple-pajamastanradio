@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Installs or updates the station on an Ubuntu server that runs Caddy. Safe to run again. Songs and settings stay put.
+set -euo pipefail
+APP="$(cd "$(dirname "$0")/.." && pwd)"; DATA=/var/lib/station; UNIT=/etc/systemd/system/station.service; CADDY=/etc/caddy/Caddyfile
+[ "$(id -u)" = 0 ] || { echo "STOP: this needs root"; exit 1; }
+[ -f "$CADDY" ] || { echo "STOP: Caddy is not set up here, nothing was changed"; exit 1; }
+need=(); command -v node >/dev/null || need+=(nodejs); command -v ffmpeg >/dev/null || need+=(ffmpeg); [ -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ] || need+=(fonts-dejavu-core)
+if [ ${#need[@]} -gt 0 ]; then apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null; fi
+node -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)' || { echo "STOP: Node is older than 20, nothing else was changed"; exit 1; }
+id station >/dev/null 2>&1 || useradd --system --home "$DATA" --shell /usr/sbin/nologin station
+mkdir -p "$DATA"/{song,promo,dj}
+PORT="$(sed -n 's/^Environment=PORT=//p' "$UNIT" 2>/dev/null || true)"
+if [ -z "$PORT" ]; then PORT=8470; while ss -ltnH | awk '{print $4}' | grep -q ":$PORT\$"; do PORT=$((PORT+1)); done; fi
+PW=""
+if [ ! -f "$DATA/auth.json" ]; then
+  PW="$(node -p 'require("crypto").randomBytes(9).toString("base64url")')"
+  PW="$PW" OUT="$DATA/auth.json" node -e 'const c=require("crypto"),s=c.randomBytes(16).toString("hex");require("fs").writeFileSync(process.env.OUT,JSON.stringify({salt:s,hash:c.scryptSync(process.env.PW,s,32).toString("hex")}),{mode:0o600})'
+fi
+chown -R station:station "$DATA"; chmod 750 "$DATA"; chmod -R a+rX "$APP"
+cat > "$UNIT" <<U
+[Unit]
+Description=Music station
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=station
+WorkingDirectory=$APP
+Environment=PORT=$PORT
+Environment=STATION_DATA=$DATA
+ExecStart=$(command -v node) $APP/src/server.js
+Restart=always
+RestartSec=3
+MemoryMax=1200M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=$DATA
+[Install]
+WantedBy=multi-user.target
+U
+systemctl daemon-reload; systemctl enable -q station; systemctl restart station
+IP="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"; SITE="station.${IP//./-}.sslip.io"
+if ! grep -qF "$SITE" "$CADDY"; then
+  cp "$CADDY" "$CADDY.before-station"
+  printf '\n%s {\n\treverse_proxy 127.0.0.1:%s {\n\t\tflush_interval -1\n\t}\n}\n' "$SITE" "$PORT" >> "$CADDY"
+  if ! caddy validate --config "$CADDY" --adapter caddyfile >/dev/null 2>&1; then cp "$CADDY.before-station" "$CADDY"; echo "STOP: Caddy refused the new address, so its old settings were put back"; exit 1; fi
+  systemctl reload caddy
+fi
+for i in $(seq 20); do curl -fs "http://127.0.0.1:$PORT/api/now" >/dev/null && break; [ "$i" = 20 ] && { echo "STOP: the station did not start"; journalctl -u station -n 15 --no-pager; exit 1; }; sleep 1; done
+echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Desk: $SITE/desk"
+[ -z "$PW" ] || echo "SAVE THIS, station desk password: $PW"
+df -h "$DATA" | tail -1; free -h | sed -n 2p; echo DONE

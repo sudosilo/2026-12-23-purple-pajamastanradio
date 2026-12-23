@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>The Station</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%236c3bd1'/><path d='M7 20h18M16 8v12' stroke='%23fff' stroke-width='3'/></svg>">
+<style>
+:root{--paper:#f6f1e7;--card:#fffdf8;--ink:#2a1748;--soft:#6d5f80;--plum:#6c3bd1;--red:#c8371e;--line:#d9cfe0}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.45 system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+main{width:100%;max-width:560px;margin:auto;padding:28px 20px 40px}
+h1{font:700 clamp(30px,9vw,44px)/1.05 Georgia,serif;margin:0 0 22px;letter-spacing:-.02em;overflow-wrap:anywhere}
+.set{background:var(--card);border:2px solid var(--ink);border-radius:22px;overflow:hidden}
+.dial{position:relative;height:96px;border-bottom:2px solid var(--ink);background:#efe6fb}
+.dial canvas{width:100%;height:100%;display:block}
+.now{padding:22px 20px 6px;min-height:118px}.lab{color:var(--soft);font-size:15px}
+#title{font:700 25px/1.2 Georgia,serif;margin:4px 0 0;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;gap:18px;padding:14px 20px 22px}
+#play{flex:none;width:84px;height:84px;border-radius:50%;border:0;background:var(--plum);color:#fff;cursor:pointer;display:grid;place-items:center}
+#play:active{transform:scale(.96)}#play:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+#play svg{width:36px;height:36px;fill:currentColor}
+#crowd{font:700 30px/1 Georgia,serif;font-variant-numeric:tabular-nums}#msg{color:var(--soft);font-size:15px;margin-top:4px}
+.vol{display:flex;align-items:center;gap:12px;padding:0 20px 20px;font-size:15px;color:var(--soft)}.vol input{flex:1;accent-color:var(--plum);height:28px}
+.space{height:170px;flex:none}
+</style></head><body><main><h1 id="name">The Station</h1>
+<section class="set"><div class="dial"><canvas id="dial" aria-hidden="true"></canvas></div>
+<div class="now" aria-live="polite"><div class="lab" id="lab">Now playing</div><p id="title">Warming up</p></div>
+<div class="row"><button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="ico" d="M7 4l14 8-14 8z"/></svg></button><div><div id="crowd">0 listening</div><div id="msg">Tap to tune in</div></div></div>
+<label class="vol">Volume<input id="vol" type="range" min="0" max="1" step=".01" value="1"></label></section></main><div class="space"></div>
+<script>
+// On GitHub Pages the sound comes from the server; on the server itself it is right here.
+const HOME=location.hostname.endsWith('github.io')?'https://station.167-233-137-169.sslip.io/':'';
+const $=i=>document.getElementById(i),au=new Audio();au.preload='none';
+let want=false,tries=0,timer,lastTime=0,stuck=0;
+let id=Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>b.toString(16).padStart(2,'0')).join('');
+const icon=p=>{$('ico').setAttribute('d',p?'M6 5h4v14H6zM14 5h4v14h-4z':'M7 4l14 8-14 8z');$('play').setAttribute('aria-label',p?'Stop':'Play')};
+function tune(){clearTimeout(timer);stuck=0;au.src=HOME+'stream?l='+id+'&t='+Date.now();$('msg').textContent='Tuning in';au.play().catch(e=>{if(want&&e.name==='NotAllowedError')off('Tap again to start')})}
+function off(m){want=false;clearTimeout(timer);au.pause();au.removeAttribute('src');au.load();icon(false);$('msg').textContent=m||'Tap to tune in'}
+function retry(){if(!want)return;clearTimeout(timer);$('msg').textContent='Lost the signal. Tuning back in';timer=setTimeout(tune,Math.min(15000,1000*2**tries++))}
+$('play').onclick=()=>{if(want)off();else{want=true;tries=0;icon(true);tune()}};
+au.onplaying=()=>{tries=0;$('msg').textContent='You are listening live'};au.onended=au.onerror=()=>retry();
+au.onpause=()=>{if(want&&!au.ended&&!au.error)off()};
+$('vol').oninput=e=>au.volume=e.target.value;
+setInterval(()=>{if(!want)return;if(au.currentTime===lastTime){if(++stuck>5){stuck=0;retry()}}else stuck=0;lastTime=au.currentTime},2000);
+if('mediaSession'in navigator){try{navigator.mediaSession.setActionHandler('play',()=>{if(!want)$('play').click()});navigator.mediaSession.setActionHandler('pause',()=>off());navigator.mediaSession.setActionHandler('stop',()=>off())}catch{}}
+let talk=false;
+async function now(){try{const n=await(await fetch(HOME+'api/now')).json();$('name').textContent=document.title=n.station;$('title').textContent=n.title||'Nothing on yet';$('lab').textContent=n.talking?'The DJ is talking over':'Now playing';$('crowd').textContent=n.listeners+' listening';talk=n.talking;
+if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n.title||n.station,artist:n.station})}catch{$('title').textContent='Station is out of reach'}}
+now();setInterval(now,5000);
+const c=$('dial'),x=c.getContext('2d'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;let at=0;
+function draw(t){const w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;if(c.width!==Math.round(w*d)){c.width=w*d;c.height=h*d}x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);
+const D=new Date(),day=(D.getHours()+D.getMinutes()/60)/24,p=18,W=w-p*2;x.strokeStyle='#2a1748';x.fillStyle='#2a1748';x.font='13px system-ui';x.textAlign='center';
+for(let i=0;i<=48;i++){const X=p+W*i/48,big=i%12===0;x.lineWidth=big?2:1;x.beginPath();x.moveTo(X,h);x.lineTo(X,h-(big?26:i%2?9:15));x.stroke()}
+[['6 AM',.25],['Noon',.5],['6 PM',.75]].forEach(([s,f])=>x.fillText(s,p+W*f,h-34));
+const go=want&&!au.paused?1:0;at+=(go-at)*.05;const wob=calm?0:at*(Math.sin(t/170)*2.2+Math.sin(t/61)*1.3)*(talk?2:1),X=p+W*day+wob;x.strokeStyle='#c8371e';x.lineWidth=3;x.beginPath();x.moveTo(X,8);x.lineTo(X,h);x.stroke()}
+(function loop(t){if(!document.hidden)draw(t||0);requestAnimationFrame(loop)})();
+</script></body></html>
