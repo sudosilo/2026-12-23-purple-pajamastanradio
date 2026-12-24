@@ -1,0 +1,10 @@
+import { clean, status } from '../src/schedule.js'; import assert from 'node:assert/strict'; import test from 'node:test';
+const tz = 'America/Los_Angeles', at = s => Date.parse(s + '-08:00'), ad = (s, o = {}) => ({ on: true, sched: clean(s), ...o }), is = (x, t, w) => assert.equal(status(x, at(t), tz), w);
+test('no schedule plays', () => { is(ad({}), '2026-12-24T12:00', 'on'); is({ on: true }, '2026-12-24T12:00', 'on'); });
+test('start and stop', () => { const x = ad({ from: at('2026-12-26T06:00'), to: at('2026-12-28T00:00') }); is(x, '2026-12-26T05:59', 'waiting'); is(x, '2026-12-26T06:00', 'on'); is(x, '2026-12-27T23:59', 'on'); is(x, '2026-12-28T00:00', 'over'); });
+test('hours', () => { const x = ad({ start: '06:00', end: '10:00' }); is(x, '2026-12-24T05:59', 'hours'); is(x, '2026-12-24T06:00', 'on'); is(x, '2026-12-24T10:00', 'hours'); });
+test('past midnight belongs to the day before', () => { const x = ad({ start: '22:00', end: '02:00', days: [5] }); is(x, '2026-12-25T23:00', 'on'); is(x, '2026-12-26T01:59', 'on'); is(x, '2026-12-26T02:00', 'hours'); is(x, '2026-12-26T23:00', 'day'); is(x, '2026-12-25T01:00', 'day'); });
+test('days', () => { const x = ad({ days: [1, 2] }); is(x, '2026-12-28T12:00', 'on'); is(x, '2026-12-27T12:00', 'day'); });
+test('daily limit resets', () => { const x = ad({ max: 2 }, { today: { date: '2026-12-24', n: 2 } }); is(x, '2026-12-24T23:59', 'full'); is(x, '2026-12-25T00:00', 'on'); });
+test('benched and broken', () => { is(ad({}, { on: false }), '2026-12-24T12:00', 'benched'); is(ad({}, { bad: true }), '2026-12-24T12:00', 'broken'); });
+test('refuses nonsense', () => { for (const s of [{ from: 5, to: 4 }, { start: '06:00' }, { start: '25:00', end: '26:00' }, { from: 'x' }, { start: '06:00', end: '06:00' }]) assert.throws(() => clean(s)); });

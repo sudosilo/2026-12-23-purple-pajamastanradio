@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Mixer, inspect, decodeVoice } from './audio.js';
 import { writeScript, speak, clock } from './dj.js';
 import { countFor, Feed } from './sites.js';
+import { clean, status, local } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = process.env.STATION_DATA || join(ROOT, 'data');
@@ -20,7 +21,7 @@ const load = (f, d) => { try { return JSON.parse(readFileSync(join(DATA, f), 'ut
 let libVer = Date.now();
 const save = (f, v) => { if (f === 'library.json') libVer++; const p = join(DATA, f); writeFileSync(p + '.tmp', JSON.stringify(v, null, 1), { mode: 0o600 }); renameSync(p + '.tmp', p); };
 const DEFAULTS = { stationName: 'The Station', djName: 'your DJ', djStyle: 'dry, playful, short', timezone: 'America/Los_Angeles', siteName: 'our website',
-  djEvery: 3, promoEvery: 4, hourly: true, order: 'shuffle', liveDj: true, onlyWithListeners: true, dailyCharacters: 20000,
+  djEvery: 3, promoEvery: 4, promoDelay: 2, hourly: true, order: 'shuffle', liveDj: true, onlyWithListeners: true, dailyCharacters: 20000,
   voiceKey: '', voiceId: '', voiceModel: 'eleven_flash_v2_5', aiKey: '', aiModel: 'claude-haiku-5-5', sites: [] };
 const SECRETS = ['voiceKey', 'aiKey'], SITE_SECRETS = ['streamKey', 'countKey'];
 let settings = { ...DEFAULTS, ...load('settings.json', {}) };
@@ -41,6 +42,7 @@ async function addFile(kind, name) {
   if (library[id]?.size === st.size) return library[id];
   const i = await inspect(path);
   library[id] = { ...library[id], id, kind, name, size: st.size, title: library[id]?.title || i.title || titleOf(name), seconds: i.seconds, gain: i.gain, on: true, plays: library[id]?.plays || 0, crowd: library[id]?.crowd || 0, added: Date.now() };
+  if (kind === 'promo' && !library[id].sched) library[id].sched = clean({ from: settings.promoDelay ? Date.now() + settings.promoDelay * 864e5 : 0 }); // a new ad waits before it goes on
   save('library.json', library); return library[id];
 }
 let scanning = false;
@@ -62,7 +64,9 @@ const of = kind => Object.values(library).filter(x => x.kind === kind && x.on &&
 const asItem = x => ({ id: x.id, kind: x.kind, title: x.title, gain: x.gain, path: join(DATA, x.kind, x.name) });
 
 /* ---------- what plays next ---------- */
-let bag = [], sincePromo = 0, sinceDj = 0, played = [], promoTurn = 0, djTurn = 0, lastId = '', lastHour = -1, queued = [];
+const ready = () => of('promo').filter(x => status(x, Date.now(), settings.timezone) === 'on');
+const picked = new Map(); // ads take turns: whichever has waited longest goes next
+let bag = [], sincePromo = 0, sinceDj = 0, played = [], djTurn = 0, lastId = '', lastHour = -1, queued = [];
 function nextSong() {
   while (queued.length) { const x = library[queued.shift()]; if (x) return x; }
   const all = of('song'); if (!all.length) return null;
@@ -77,8 +81,8 @@ function nextSong() {
 }
 const brain = {
   next() {
-    const ads = of('promo');
-    if (ads.length && sincePromo >= settings.promoEvery && settings.promoEvery > 0) { sincePromo = 0; return asItem(ads[promoTurn++ % ads.length]); }
+    const ads = ready();
+    if (ads.length && sincePromo >= settings.promoEvery && settings.promoEvery > 0) { sincePromo = 0; const seen = x => picked.get(x.id) ?? x.last ?? 0; const a = ads.reduce((m, x) => seen(x) < seen(m) ? x : m); picked.set(a.id, Date.now()); return asItem(a); }
     const s = nextSong(); if (!s) return null; lastId = s.id; return asItem(s);
   },
   junction(cur, next) {
@@ -136,6 +140,7 @@ let songCrowd = [];
 mixer.on('start', it => {
   songCrowd = []; mixer.startedAt = Date.now();
   writeFileSync(join(DATA, 'nowplaying.txt.tmp'), (it.kind === 'song' ? it.title : settings.stationName).slice(0, 48) || ' '); renameSync(join(DATA, 'nowplaying.txt.tmp'), join(DATA, 'nowplaying.txt'));
+  if (it.kind === 'promo' && library[it.id]) { const x = library[it.id], d = local(Date.now(), settings.timezone).date; x.last = Date.now(); x.today = { date: d, n: (x.today?.date === d ? x.today.n : 0) + 1 }; save('library.json', library); }
   if (it.kind === 'song') { sincePromo++; sinceDj++; played.push(it.title); played = played.slice(-10); }
 });
 mixer.on('end', it => { const x = library[it.id]; if (!x) return; x.plays++; x.crowd += songCrowd.length ? songCrowd.reduce((a, b) => a + b, 0) / songCrowd.length : total(); save('library.json', library); });
@@ -240,7 +245,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (!signedIn(req)) return json(res, 401, { error: 'Sign in first' });
     if (p === '/api/state') return json(res, 200, { ...pub(), position: mixer.position, seconds: library[mixer.current?.id]?.seconds || 0, sites: liveSites(), feeds: settings.sites.map(s => ({ id: s.id, name: s.name, status: feeds.get(s.id)?.status || 'off', problem: feeds.get(s.id)?.problem || '' })),
-      said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
+      said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, ads: Object.fromEntries(Object.values(library).filter(x => x.kind === 'promo').map(x => [x.id, status(x, Date.now(), settings.timezone)])), free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
     if (req.method === 'PUT' && p === '/api/upload') return await upload(req, res, u.searchParams.get('kind'), u.searchParams.get('name') || '');
     if (req.method !== 'POST') return json(res, 405, {});
     const b = await body(req);
@@ -252,6 +257,7 @@ const server = http.createServer(async (req, res) => {
       if (b.remove) { await fs.rm(join(DATA, x.kind, x.name), { force: true }); delete library[x.id]; }
       if (typeof b.on === 'boolean') { x.on = b.on; if (b.on) x.bad = false; }
       if (typeof b.title === 'string' && b.title.trim()) x.title = b.title.trim().slice(0, 150);
+      if (b.sched && x.kind === 'promo') x.sched = clean(b.sched);
       if (b.next && x.kind === 'song') queued.push(x.id);
       save('library.json', library); return json(res, 200, { ok: true });
     }
@@ -262,5 +268,8 @@ server.requestTimeout = 0; server.headersTimeout = 20000;
 
 const quit = () => { if (closing) return; closing = true; mixer.stop(); for (const f of feeds.values()) f.close(); enc.kill('SIGKILL'); process.exit(0); };
 process.on('SIGTERM', quit); process.on('SIGINT', quit);
+// ads that were here before the scheduler: brand new ones get the same wait, older ones carry on as they were
+for (const x of Object.values(library)) if (x.kind === 'promo' && !x.sched) x.sched = clean({ from: Date.now() - x.added < settings.promoDelay * 864e5 ? x.added + settings.promoDelay * 864e5 : 0 });
+save('library.json', library);
 await scan(); openEncoder(); setFeeds(); poll(); mixer.start();
 server.listen(PORT, HOST, () => console.log(`Station on ${HOST}:${PORT}`));

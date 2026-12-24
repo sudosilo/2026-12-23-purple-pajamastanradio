@@ -16,8 +16,8 @@ if [ ! -f "$DATA/auth.json" ]; then
   PW="$(node -p 'require("crypto").randomBytes(9).toString("base64url")')"
   PW="$PW" OUT="$DATA/auth.json" node -e 'const c=require("crypto"),s=c.randomBytes(16).toString("hex");require("fs").writeFileSync(process.env.OUT,JSON.stringify({salt:s,hash:c.scryptSync(process.env.PW,s,32).toString("hex")}),{mode:0o600})'
 fi
-# BLUE PHONE EDIT: radio spots that ship with the station go on the air too, without touching what is already there
-[ -d "$APP/promo" ] && cp -n "$APP"/promo/*.mp3 "$DATA/promo/" || true
+# BLUE PHONE EDIT: radio spots that ship with the station go on the air on a first install only, so a deleted ad never comes back
+[ -n "$PW" ] && [ -d "$APP/promo" ] && cp -n "$APP"/promo/*.mp3 "$DATA/promo/" || true
 chown -R station:station "$DATA"; chmod 750 "$DATA"; chmod -R a+rX "$APP"
 cat > "$UNIT" <<U
 [Unit]
