@@ -40,7 +40,7 @@ export async function decodeVoice(src) {
 class Deck {
   constructor(item) {
     this.item = item; this.q = []; this.size = 0; this.off = 0; this.played = 0; this.done = false;
-    this.fadeOut = 0; this.fadeLen = 0;
+    this.fadeOut = 0; this.fadeLen = 0; this.env = 1; this.envTo = 1;
     this.p = spawn('ffmpeg', ['-v', 'error', '-i', 'file:' + item.path, '-map', '0:a:0', '-f', 's16le', '-ac', '2', '-ar', String(RATE), '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
     this.p.stdout.on('data', d => { if (this.done) return; this.q.push(d); this.size += d.length; if (this.size > LOOKAHEAD) this.p.stdout.pause(); });
     this.p.stdout.on('end', () => this.finish());
@@ -84,15 +84,16 @@ class Deck {
 /* The mixer. brain supplies:
    next()                      -> item {id,path,kind,title,gain} or null
    junction(current,next)      -> promise of a voice buffer or null (called about 25 s before a song ends)
-   Events: block(Buffer), start(item), end(item), voice(bool), dry(item) */
+   breakIn(item, seconds)      -> an ad to play in the middle of this long song, or null. The song picks up where it stopped.
+   Events: back(item) when the song returns, and block(Buffer), start(item), end(item), voice(bool), dry(item) */
 export class Mixer extends EventEmitter {
   constructor(brain, opts = {}) {
     super(); this.brain = brain; this.o = { crossfade: 3, duck: 0.2, ...opts };
     this.a = null; this.b = null; this.old = []; this.voice = null; this.pending = null; this.level = 1;
-    this.asked = false; this.frames = 0; this.fails = 0; this.retryAt = 0;
+    this.hold = null; this.cutIn = null; this.asked = false; this.frames = 0; this.fails = 0; this.retryAt = 0;
   }
   start() { this.t0 = performance.now(); this.made = 0; this.timer = setInterval(() => this.catchUp(), 40); }
-  stop() { clearInterval(this.timer); [this.a, this.b, ...this.old].forEach(d => d?.close()); this.a = this.b = null; this.old = []; }
+  stop() { clearInterval(this.timer); [this.a, this.b, this.hold, this.cutIn, ...this.old].forEach(d => d?.close()); this.a = this.b = this.hold = this.cutIn = null; this.old = []; }
   catchUp() {
     const due = (performance.now() - this.t0) / 100;
     if (due - this.made > 50) this.made = due - 1; // the machine slept; do not race to catch up
@@ -102,7 +103,7 @@ export class Mixer extends EventEmitter {
   get position() { return (this.a?.played || 0) / RATE; }
   say(pcm) { this.pending = { pcm, now: true }; }
   get talking() { return !!(this.voice || this.pending); }
-  skip() { if (this.a) { this.prepare(); this.a.cut(RATE * 1.5); } }
+  skip() { if (!this.a) return; if (this.cutIn) { this.cutIn.close(); this.cutIn = null; this.a.envTo = 1; } if (!this.hold) this.prepare(); this.a.cut(RATE * 1.5); }
   prepare() {
     if (this.b) return;
     const it = this.brain.next(); if (!it) return;
@@ -111,6 +112,22 @@ export class Mixer extends EventEmitter {
       this.asked = true;
       Promise.resolve(this.brain.junction(this.a.item, it)).then(pcm => { if (pcm && !this.pending) this.pending = { pcm, now: false }; }).catch(() => {});
     }
+  }
+  // BLUE PHONE EDIT: ad breaks inside long mixes
+  midSong() {
+    const a = this.a;
+    if (this.hold) { // the ad is on
+      if (!a.done || a.left > 0.15 * RATE) return;
+      if (a.played < RATE / 2 && !a.left) this.emit('dry', a.item);
+      a.fadeLen = a.fadeOut = Math.max(1, a.left); this.old.push(a); this.emit('end', a.item);
+      this.a = this.hold; this.hold = null; this.a.envTo = 1; this.emit('back', this.a.item); return;
+    }
+    if (a.item.kind !== 'song' || a.done || this.b) { if (this.cutIn) { this.cutIn.close(); this.cutIn = null; a.envTo = 1; } return; }
+    if (!this.cutIn) { if (this.voice || this.pending) return; const it = this.brain.breakIn?.(a.item, a.played / RATE); if (it) this.cutIn = new Deck(it); return; }
+    if (this.cutIn.done && !this.cutIn.left) { this.emit('dry', this.cutIn.item); this.cutIn = null; a.envTo = 1; return; }
+    if (this.voice || !(this.cutIn.left > RATE || this.cutIn.done)) return;
+    a.envTo = 0; if (a.env > 0) return;
+    this.hold = a; this.a = this.cutIn; this.cutIn = null; this.emit('start', this.a.item);
   }
   swap() {
     if (this.a) { const x = this.a; x.fadeLen = x.fadeOut = Math.max(1, x.left); this.old.push(x); this.emit('end', x.item); }
@@ -123,7 +140,8 @@ export class Mixer extends EventEmitter {
       if (!this.b && this.frames >= this.retryAt) { this.prepare(); this.retryAt = this.frames + RATE; }
       if (this.b && (this.b.left > RATE || this.b.done)) this.swap();
     }
-    if (this.a) {
+    if (this.a) this.midSong();
+    if (this.a && !this.hold) {
       const a = this.a;
       if (a.done) {
         this.prepare();
@@ -153,7 +171,8 @@ export class Mixer extends EventEmitter {
       this.level = on ? Math.max(o.duck, this.level - down) : Math.min(1, this.level + up);
       lv[i] = this.level;
     }
-    if (this.a) { const g = this.a.item.gain ?? 1, p = this.a.played, fi = this.a.item.kind === 'song' ? RATE * 0.25 : 1; this.a.add(mix, BLOCK, i => g * lv[i] * Math.min(1, (p + i) / fi)); }
+    if (this.a) { const d = this.a, e0 = d.env, es = (d.envTo > e0 ? 1 : d.envTo < e0 ? -1 : 0) / (RATE * 1.5), ev = i => Math.max(0, Math.min(1, e0 + es * i)); d.env = ev(BLOCK);
+      const g = this.a.item.gain ?? 1, p = this.a.played, fi = this.a.item.kind === 'song' ? RATE * 0.25 : 1; this.a.add(mix, BLOCK, i => g * lv[i] * ev(i) * Math.min(1, (p + i) / fi)); }
     for (const d of this.old) { const g = d.item.gain ?? 1; const n = d.add(mix, BLOCK, i => g * lv[i] * Math.cos(Math.PI / 2 * (1 - Math.max(0, d.fadeOut - i) / d.fadeLen))); d.fadeOut -= n; if (!n || !d.left) d.close(), d.gone = true; }
     this.old = this.old.filter(d => !d.gone);
     if (this.voice) {

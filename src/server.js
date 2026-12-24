@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Mixer, inspect, decodeVoice } from './audio.js';
 import { writeScript, speak, clock } from './dj.js';
 import { countFor, Feed } from './sites.js';
-import { clean, status, local } from './schedule.js';
+import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = process.env.STATION_DATA || join(ROOT, 'data');
@@ -21,7 +21,7 @@ const load = (f, d) => { try { return JSON.parse(readFileSync(join(DATA, f), 'ut
 let libVer = Date.now();
 const save = (f, v) => { if (f === 'library.json') libVer++; const p = join(DATA, f); writeFileSync(p + '.tmp', JSON.stringify(v, null, 1), { mode: 0o600 }); renameSync(p + '.tmp', p); };
 const DEFAULTS = { stationName: 'The Station', djName: 'your DJ', djStyle: 'dry, playful, short', timezone: 'America/Los_Angeles', siteName: 'our website',
-  djEvery: 3, promoEvery: 4, promoDelay: 2, hourly: true, order: 'shuffle', liveDj: true, onlyWithListeners: true, dailyCharacters: 20000,
+  djEvery: 3, promoEvery: 4, promoMinutes: 30, breakIn: true, hourly: true, order: 'shuffle', liveDj: true, onlyWithListeners: true, dailyCharacters: 20000,
   voiceKey: '', voiceId: '', voiceModel: 'eleven_flash_v2_5', aiKey: '', aiModel: 'claude-haiku-5-5', sites: [] };
 const SECRETS = ['voiceKey', 'aiKey'], SITE_SECRETS = ['streamKey', 'countKey'];
 let settings = { ...DEFAULTS, ...load('settings.json', {}) };
@@ -42,9 +42,12 @@ async function addFile(kind, name) {
   if (library[id]?.size === st.size) return library[id];
   const i = await inspect(path);
   library[id] = { ...library[id], id, kind, name, size: st.size, title: library[id]?.title || i.title || titleOf(name), seconds: i.seconds, gain: i.gain, on: true, plays: library[id]?.plays || 0, crowd: library[id]?.crowd || 0, added: Date.now() };
-  if (kind === 'promo' && !library[id].sched) library[id].sched = clean({ from: settings.promoDelay ? Date.now() + settings.promoDelay * 864e5 : 0 }); // a new ad waits before it goes on
+  if (kind === 'promo' && !library[id].sched) seedAd(library[id]);
   save('library.json', library); return library[id];
 }
+// A new ad sits on the shelf until it is put on the calendar, unless the station came with a plan for it.
+const PLANS = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'promo', 'plans.json'), 'utf8')); } catch { return {}; } })();
+function seedAd(x) { const p = PLANS[x.name]; if (p) x.title = p.title; x.link = p?.link || ''; x.sched = clean(p ? { weight: p.weight } : { grid: SHELF }); }
 let scanning = false;
 async function scan() {
   if (scanning) return; scanning = true;
@@ -64,8 +67,15 @@ const of = kind => Object.values(library).filter(x => x.kind === kind && x.on &&
 const asItem = x => ({ id: x.id, kind: x.kind, title: x.title, gain: x.gain, path: join(DATA, x.kind, x.name) });
 
 /* ---------- what plays next ---------- */
+let lastBreak = Date.now(), adQueue = [];
 const ready = () => of('promo').filter(x => status(x, Date.now(), settings.timezone) === 'on');
-const picked = new Map(); // ads take turns: whichever has waited longest goes next
+const picked = new Map();
+function takeAd() {
+  let a; while (!a && adQueue.length) a = library[adQueue.shift()];
+  a ||= choose(ready(), x => picked.get(x.id) ?? x.last ?? 0, Date.now()); if (!a) return null;
+  picked.set(a.id, Date.now()); sincePromo = 0; lastBreak = Date.now(); return asItem(a);
+}
+const minutesDue = () => settings.promoMinutes > 0 && Date.now() - lastBreak >= settings.promoMinutes * 6e4;
 let bag = [], sincePromo = 0, sinceDj = 0, played = [], djTurn = 0, lastId = '', lastHour = -1, queued = [];
 function nextSong() {
   while (queued.length) { const x = library[queued.shift()]; if (x) return x; }
@@ -81,9 +91,14 @@ function nextSong() {
 }
 const brain = {
   next() {
-    const ads = ready();
-    if (ads.length && sincePromo >= settings.promoEvery && settings.promoEvery > 0) { sincePromo = 0; const seen = x => picked.get(x.id) ?? x.last ?? 0; const a = ads.reduce((m, x) => seen(x) < seen(m) ? x : m); picked.set(a.id, Date.now()); return asItem(a); }
+    if (mixer.current?.kind !== 'promo' && (adQueue.length || minutesDue() || settings.promoEvery > 0 && sincePromo >= settings.promoEvery)) { const ad = takeAd(); if (ad) return ad; }
     const s = nextSong(); if (!s) return null; lastId = s.id; return asItem(s);
+  },
+  // Only long mixes get broken into. Anything shorter than ten minutes waits for its own end.
+  breakIn(song, at) {
+    const left = (library[song.id]?.seconds || 0) - at; if (left < 45) return null;
+    if (adQueue.length) return takeAd();
+    return settings.breakIn && minutesDue() && at > 60 && (library[song.id]?.seconds || 0) > 600 ? takeAd() : null;
   },
   junction(cur, next) {
     if (!settings.djEvery || sinceDj < settings.djEvery) return null;
@@ -137,19 +152,47 @@ async function talkNow() {
 /* ---------- show log ---------- */
 let history = []; try { history = readFileSync(join(DATA, 'listeners.jsonl'), 'utf8').trim().split('\n').slice(-1440).map(l => JSON.parse(l)); } catch {}
 let songCrowd = [];
+const nowFile = it => { writeFileSync(join(DATA, 'nowplaying.txt.tmp'), (it.kind === 'song' ? it.title : settings.stationName).slice(0, 48) || ' '); renameSync(join(DATA, 'nowplaying.txt.tmp'), join(DATA, 'nowplaying.txt')); };
 mixer.on('start', it => {
-  songCrowd = []; mixer.startedAt = Date.now();
-  writeFileSync(join(DATA, 'nowplaying.txt.tmp'), (it.kind === 'song' ? it.title : settings.stationName).slice(0, 48) || ' '); renameSync(join(DATA, 'nowplaying.txt.tmp'), join(DATA, 'nowplaying.txt'));
+  songCrowd = []; mixer.startedAt = Date.now(); nowFile(it);
   if (it.kind === 'promo' && library[it.id]) { const x = library[it.id], d = local(Date.now(), settings.timezone).date; x.last = Date.now(); x.today = { date: d, n: (x.today?.date === d ? x.today.n : 0) + 1 }; save('library.json', library); }
   if (it.kind === 'song') { sincePromo++; sinceDj++; played.push(it.title); played = played.slice(-10); }
 });
-mixer.on('end', it => { const x = library[it.id]; if (!x) return; x.plays++; x.crowd += songCrowd.length ? songCrowd.reduce((a, b) => a + b, 0) / songCrowd.length : total(); save('library.json', library); });
+mixer.on('back', it => { songCrowd = []; nowFile(it); });
+mixer.on('end', it => { const x = library[it.id]; if (!x) return; if (it.kind === 'promo') { const p = { t: Date.now(), id: it.id, title: it.title, n: Math.round((songCrowd.length ? songCrowd.reduce((a, b) => a + b, 0) / songCrowd.length : total()) * 100) / 100 }; adLog.push(p); appendFileSync(join(DATA, 'ads.jsonl'), JSON.stringify(p) + '\n'); } x.plays++; x.crowd += songCrowd.length ? songCrowd.reduce((a, b) => a + b, 0) / songCrowd.length : total(); save('library.json', library); });
 mixer.on('dry', it => { if (library[it.id]) { library[it.id].bad = true; problem(`${it.title} would not play, so it is benched`); } });
 const every = (ms, f) => setInterval(f, ms).unref();
 every(5000, () => songCrowd.push(total()));
-every(30000, poll); every(60000, scan);
+every(30000, poll); every(60000, scan); every(36e5, learn); every(6e5, countLinks);
 every(60000, () => { const h = { t: Date.now(), n: total(), s: Object.fromEntries(liveSites().map(x => [x.name, x.count])), song: mixer.current?.title || '' }; history.push(h); history = history.slice(-1440); appendFileSync(join(DATA, 'listeners.jsonl'), JSON.stringify(h) + '\n'); });
 every(1000, () => { const d = new Date(), h = d.getUTCHours(); if (lastHour < 0) lastHour = h; if (h !== lastHour && mixer.current?.kind === 'song') { lastHour = h; if (settings.hourly && d.getUTCMinutes() < 5) talkNow().then(problem); } });
+
+/* ---------- ad numbers ---------- */
+let adLog = []; try { adLog = readFileSync(join(DATA, 'ads.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(p => p.t > Date.now() - 40 * 864e5); } catch {}
+let heat = { avg: Array.from({ length: 7 }, () => Array(24).fill(null)), minutes: 0 };
+async function learn() {
+  try { const since = Date.now() - 28 * 864e5, rows = (await fs.readFile(join(DATA, 'listeners.jsonl'), 'utf8')).split('\n').flatMap(l => { try { const r = JSON.parse(l); return r.t > since ? [r] : []; } catch { return []; } }); heat = audience(rows, settings.timezone); } catch (e) { if (e.code !== 'ENOENT') problem('Listener history: ' + e.message); }
+}
+// Visits and plays from the address an ad says out loud, read from the launch page's own counter.
+let linkCounts = load('links.json', {}); const WEB = process.env.WEB_BASE || 'https://mohave.wtf', COUNTER = process.env.COUNT_BASE || 'https://2026-10-30-orange-scores.vercel.app';
+async function countLinks() {
+  const links = [...new Set(Object.values(library).filter(x => x.kind === 'promo').map(x => x.link).filter(l => /^mohave\.wtf\/[\w\-/?=]{1,80}$/.test(l || '')))]; if (!links.length) return;
+  try {
+    const all = (await (await fetch(COUNTER + '/api/hit', { signal: AbortSignal.timeout(15000) })).json()).visits || {}, day = local(Date.now(), settings.timezone).date;
+    for (const l of links) {
+      const path = l.slice(10), r = await fetch(WEB + path, { redirect: 'manual', signal: AbortSignal.timeout(10000) }), u = new URL(r.headers.get('location') || path, WEB), m = /^\/launch\/([\w-]+)$/.exec(u.pathname); if (!m) continue;
+      const from = u.searchParams.get('from') || 'direct', c = linkCounts[l] ||= { days: {} }; c.visits = all[`launch.${m[1]}/v.${from}`] || 0; c.starts = all[`launch.${m[1]}/c.${from}.play`] || 0;
+      c.days[day] = [c.visits, c.starts]; const keys = Object.keys(c.days).sort(); for (const k of keys.slice(0, -40)) delete c.days[k];
+    }
+    save('links.json', linkCounts);
+  } catch (e) { problem('Ad visits: ' + e.message); }
+}
+function adState() {
+  const now = Date.now(), tz = settings.timezone, sums = report(adLog, now, tz), ads = Object.values(library).filter(x => x.kind === 'promo').sort((a, b) => a.added - b.added || a.id.localeCompare(b.id)), can = ready();
+  const next = adQueue.length ? library[adQueue[0]] : choose(can, x => picked.get(x.id) ?? x.last ?? 0, now);
+  return { station: settings.stationName, now, today: local(now, tz), tz, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, breakIn: settings.breakIn, lastBreak, songsSince: sincePromo, song: mixer.current?.kind === 'promo' ? '' : mixer.current?.title || '', onAir: mixer.current?.kind === 'promo' ? mixer.current.id : '', listeners: total(), next: next?.title || '', audience: heat, links: linkCounts,
+    ads: ads.map(x => ({ id: x.id, title: x.title, seconds: x.seconds, on: x.on, link: x.link || '', sched: x.sched || clean(), status: status(x, now, tz), queued: adQueue.includes(x.id), numbers: sums[x.id] || { plays: 0, heard: 0, weekPlays: 0, weekHeard: 0, days: {} } })) };
+}
 
 /* ---------- sending sound out ---------- */
 let enc, recent = [], recentSize = 0;
@@ -212,7 +255,7 @@ async function upload(req, res, kind, raw) {
   } catch (err) { await fs.rm(tmp, { force: true }); if (!res.headersSent && !res.destroyed) json(res, 400, { error: /ffprobe|ffmpeg/.test(err.message) ? 'That file would not open as sound' : err.message }); }
 }
 
-const PAGES = { '/': 'index.html', '/desk': 'public/desk.html' };
+const PAGES = { '/': 'index.html', '/desk': 'public/desk.html', '/ads': 'public/ads.html' };
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'), p = u.pathname;
@@ -246,6 +289,14 @@ const server = http.createServer(async (req, res) => {
     if (!signedIn(req)) return json(res, 401, { error: 'Sign in first' });
     if (p === '/api/state') return json(res, 200, { ...pub(), position: mixer.position, seconds: library[mixer.current?.id]?.seconds || 0, sites: liveSites(), feeds: settings.sites.map(s => ({ id: s.id, name: s.name, status: feeds.get(s.id)?.status || 'off', problem: feeds.get(s.id)?.problem || '' })),
       said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, ads: Object.fromEntries(Object.values(library).filter(x => x.kind === 'promo').map(x => [x.id, status(x, Date.now(), settings.timezone)])), free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
+    if (p === '/api/ads') return json(res, 200, adState());
+    if (p === '/api/listen') {
+      const id = u.searchParams.get('id') || '', x = Object.hasOwn(library, id) && library[id]; if (!x) return json(res, 404, { error: 'That one is gone' });
+      const f = await fs.readFile(join(DATA, x.kind, x.name)); if (f.length > 60e6) return json(res, 413, { error: 'Too long to preview' });
+      const type = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac' }[extname(x.name).toLowerCase()] || 'audio/ogg', r = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (r && +r[1] < f.length) { const end = Math.min(r[2] ? +r[2] : f.length - 1, f.length - 1); res.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-range': `bytes ${r[1]}-${end}/${f.length}`, 'content-length': end - r[1] + 1 }); return res.end(f.subarray(+r[1], end + 1)); }
+      res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': f.length }); return res.end(f);
+    }
     if (req.method === 'PUT' && p === '/api/upload') return await upload(req, res, u.searchParams.get('kind'), u.searchParams.get('name') || '');
     if (req.method !== 'POST') return json(res, 405, {});
     const b = await body(req);
@@ -257,7 +308,9 @@ const server = http.createServer(async (req, res) => {
       if (b.remove) { await fs.rm(join(DATA, x.kind, x.name), { force: true }); delete library[x.id]; }
       if (typeof b.on === 'boolean') { x.on = b.on; if (b.on) x.bad = false; }
       if (typeof b.title === 'string' && b.title.trim()) x.title = b.title.trim().slice(0, 150);
-      if (b.sched && x.kind === 'promo') x.sched = clean(b.sched);
+      if (b.sched && x.kind === 'promo') x.sched = clean({ ...x.sched, ...b.sched });
+      if (typeof b.link === 'string' && x.kind === 'promo') { x.link = b.link.trim().replace(/^https?:\/\//, '').slice(0, 100); countLinks(); }
+      if (b.now && x.kind === 'promo') { if (x.bad) throw Object.assign(new Error('That one would not play'), { code: 409 }); if (!adQueue.includes(x.id)) adQueue.push(x.id); }
       if (b.next && x.kind === 'song') queued.push(x.id);
       save('library.json', library); return json(res, 200, { ok: true });
     }
@@ -268,8 +321,7 @@ server.requestTimeout = 0; server.headersTimeout = 20000;
 
 const quit = () => { if (closing) return; closing = true; mixer.stop(); for (const f of feeds.values()) f.close(); enc.kill('SIGKILL'); process.exit(0); };
 process.on('SIGTERM', quit); process.on('SIGINT', quit);
-// ads that were here before the scheduler: brand new ones get the same wait, older ones carry on as they were
-for (const x of Object.values(library)) if (x.kind === 'promo' && !x.sched) x.sched = clean({ from: Date.now() - x.added < settings.promoDelay * 864e5 ? x.added + settings.promoDelay * 864e5 : 0 });
+for (const x of Object.values(library)) if (x.kind === 'promo' && !x.sched?.grid) { if (PLANS[x.name]) seedAd(x); else { x.sched = clean(); x.link ||= ''; } } // ads from before the calendar carry on
 save('library.json', library);
-await scan(); openEncoder(); setFeeds(); poll(); mixer.start();
+await scan(); await learn(); countLinks(); openEncoder(); setFeeds(); poll(); mixer.start();
 server.listen(PORT, HOST, () => console.log(`Station on ${HOST}:${PORT}`));

@@ -50,6 +50,6 @@ if ! grep -qF "$SITE" "$CADDY"; then
   systemctl reload caddy
 fi
 for i in $(seq 20); do curl -fs "http://127.0.0.1:$PORT/api/now" >/dev/null && break; [ "$i" = 20 ] && { echo "STOP: the station did not start"; journalctl -u station -n 15 --no-pager; exit 1; }; sleep 1; done
-echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Desk: $SITE/desk"
+echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Desk: $SITE/desk"; echo "Ad calendar: $SITE/ads"
 [ -z "$PW" ] || echo "SAVE THIS, station desk password: $PW"
 df -h "$DATA" | tail -1; free -h | sed -n 2p; echo DONE

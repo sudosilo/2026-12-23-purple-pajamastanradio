@@ -1,0 +1,12 @@
+{
+ "blue-belt-radio-long-v1.mp3": {
+  "title": "Blue Belt, long",
+  "link": "mohave.wtf/ninja",
+  "weight": 1
+ },
+ "blue-belt-radio-short-v1.mp3": {
+  "title": "Blue Belt, short",
+  "link": "mohave.wtf/ninja",
+  "weight": 2
+ }
+}
