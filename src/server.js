@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { Mixer, inspect, decodeVoice } from './audio.js';
 import { writeScript, speak, clock } from './dj.js';
 import { countFor, Feed } from './sites.js';
+import { Views } from './views.js';
+import { Spots } from './spots.js';
+import { Maker } from './maker.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,9 +25,11 @@ let libVer = Date.now();
 const save = (f, v) => { if (f === 'library.json') libVer++; const p = join(DATA, f); writeFileSync(p + '.tmp', JSON.stringify(v, null, 1), { mode: 0o600 }); renameSync(p + '.tmp', p); };
 const DEFAULTS = { stationName: 'The Station', djName: 'your DJ', djStyle: 'dry, playful, short', timezone: 'America/Los_Angeles', siteName: 'our website',
   djEvery: 3, promoEvery: 4, promoMinutes: 30, breakIn: true, hourly: true, order: 'shuffle', liveDj: true, onlyWithListeners: true, dailyCharacters: 20000,
-  voiceKey: '', voiceId: '', voiceModel: 'eleven_flash_v2_5', aiKey: '', aiModel: 'claude-haiku-5-5', sites: [] };
+  voiceKey: '', voiceId: '', voiceModel: 'eleven_flash_v2_5', adVoice: '', adModel: 'eleven_multilingual_v2', aiKey: '', aiModel: 'claude-haiku-5-5', sites: [] };
 const SECRETS = ['voiceKey', 'aiKey'], SITE_SECRETS = ['streamKey', 'countKey'];
 let settings = { ...DEFAULTS, ...load('settings.json', {}) };
+// PURPLE EDIT: the installer leaves the ElevenLabs key that is already on this server here, once.
+try { const f = join(DATA, 'voicekey.txt'), k = readFileSync(f, 'utf8').trim(); if (k && !settings.voiceKey) { settings.voiceKey = k; save('settings.json', settings); } await fs.rm(f, { force: true }); } catch {}
 let library = load('library.json', {});
 let spent = load('spent.json', { day: '', chars: 0 });
 const auth = load('auth.json', null) || (() => {
@@ -77,9 +82,26 @@ function takeAd() {
 }
 const minutesDue = () => settings.promoMinutes > 0 && Date.now() - lastBreak >= settings.promoMinutes * 6e4;
 let bag = [], sincePromo = 0, sinceDj = 0, played = [], djTurn = 0, lastId = '', lastHour = -1, queued = [];
+// PURPLE EDIT: your own play order. The list is every song, and new songs join at the end.
+let order = load('order.json', []), orderAt = load('orderat.json', '');
+function songList() {
+  const have = Object.values(library).filter(x => x.kind === 'song'), known = new Set(order), here = new Set(have.map(x => x.id));
+  if (have.some(x => !known.has(x.id)) || order.some(id => !here.has(id))) { order = [...order.filter(id => here.has(id)), ...have.filter(x => !known.has(x.id)).sort((a, b) => (a.added || 0) - (b.added || 0) || a.name.localeCompare(b.name, 'en', { numeric: true })).map(x => x.id)]; save('order.json', order); }
+  return order;
+}
+const fits = id => library[id]?.on && !library[id].bad;
+function nextMine() { const l = songList(), at = l.indexOf(orderAt); for (let i = 1; i <= l.length; i++) { const id = l[(at + i) % l.length]; if (fits(id)) { orderAt = id; save('orderat.json', id); return library[id]; } } return null; }
+function comingUp(n = 6) {
+  const out = []; const add = (id, why) => { if (library[id] && out.length < n) out.push({ id, title: library[id].title, kind: library[id].kind, why }); };
+  if (mixer.b) add(mixer.b.item.id, 'ready'); for (const id of adQueue) add(id, 'asked'); for (const id of queued) add(id, 'asked');
+  if (settings.order === 'mine') { const l = songList(), at = l.indexOf(orderAt); for (let i = 1; i <= l.length && out.length < n; i++) { const id = l[(at + i) % l.length]; if (fits(id)) add(id, 'order'); } } else for (const id of bag) if (fits(id)) add(id, 'order');
+  return out;
+}
+function moveSong(id, to) { const l = songList(), i = l.indexOf(id); if (i < 0) throw Object.assign(new Error('That one is gone'), { code: 404 }); l.splice(i, 1); l.splice(Math.max(0, Math.min(l.length, Math.round(Number(to)) || 0)), 0, id); save('order.json', order); }
 function nextSong() {
   while (queued.length) { const x = library[queued.shift()]; if (x) return x; }
   const all = of('song'); if (!all.length) return null;
+  if (settings.order === 'mine') return nextMine();
   bag = bag.filter(id => library[id]?.on && !library[id].bad);
   if (!bag.length) {
     bag = all.map(x => x.id);
@@ -214,12 +236,49 @@ function setFeeds() {
 }
 mixer.on('block', b => { if (!enc.stdin.destroyed && enc.stdin.writableLength < 1764000) enc.stdin.write(b); for (const f of feeds.values()) f.write(b); });
 
+/* ---------- PURPLE EDIT: admin ---------- */
+const SUPA = process.env.SUPA_URL || 'https://zasyjjoypkpvyqdueums.supabase.co', SUPA_PUBLIC = 'sb_publishable_iFsIWHo1XN6bO6S5z5vJEg_k6IRq94z'; // the public half, made to be seen
+const views = new Views(load, save, () => settings.timezone), maker = new Maker(DATA);
+const spots = new Spots(DATA, load, save, views, [{ id: 'bluebelt01', kind: 'sponsor', on: true, name: 'Blue Belt, our own game', title: 'Blue Belt', text: 'A clumsy ninja who trips a lot and never dies.', button: 'Play it', link: 'https://mohave.wtf/ninja', code: '', size: '300x250', pic: 0, rate: 0, max: 0 }]);
+every(20000, () => views.flush()); every(36e5, () => maker.tidy().catch(() => {}));
+const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
+const adText = x => x.script || '';
+function adminState() {
+  const songs = songList(), done = report(adLog, Date.now(), settings.timezone);
+  return { ...pub(), order: settings.order, now: mixer.current?.id || '', coming: comingUp(8), listeners: total(), sites: liveSites(), days: views.report(30), history: history.map(h => [h.t, h.n]),
+    songs: songs.map(id => { const x = library[id]; return { id, title: x.title, seconds: x.seconds, on: x.on && !x.bad, plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
+    ads: Object.values(library).filter(x => x.kind === 'promo').sort((a, b) => a.added - b.added).map(x => ({ id: x.id, title: x.title, seconds: x.seconds, on: x.on, script: adText(x), made: x.made || {}, link: x.link || '', status: status(x, Date.now(), settings.timezone), numbers: { plays: done[x.id]?.plays || 0, heard: Math.round(done[x.id]?.heard || 0) } })),
+    spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
+}
+let cooking = false;
+async function makeAd(b) {
+  const text = String(b.script || '').trim(), voice = String(b.voice || settings.adVoice || settings.voiceId || ''); if (!text) throw Object.assign(new Error('Write what it says first'), { code: 400 }); if (text.length > 1500) throw Object.assign(new Error('Keep it under 1500 letters'), { code: 400 });
+  if (!settings.voiceKey) throw Object.assign(new Error('The station has no ElevenLabs key yet. It goes on the Station desk, under DJ'), { code: 409 }); if (!voice) throw Object.assign(new Error('Pick a voice first'), { code: 400 });
+  const day = new Date().toISOString().slice(0, 10); if (spent.day !== day) spent = { day, chars: 0 }; if (spent.chars + text.length > settings.dailyCharacters) throw Object.assign(new Error('That goes over the voice letters allowed per day'), { code: 409 });
+  if (cooking) throw Object.assign(new Error('Still making the last one'), { code: 409 }); cooking = true;
+  try {
+    const bed = b.bed && Object.hasOwn(library, b.bed) ? join(DATA, library[b.bed].kind, library[b.bed].name) : '';
+    const sound = await maker.speak(text, voice, settings); spent.chars += text.length; save('spent.json', spent); const id = await maker.mix(sound, bed, b.from, b.level);
+    if (settings.adVoice !== voice) { settings.adVoice = voice; save('settings.json', settings); } return { draft: id, script: text, made: { voice, bed: bed ? b.bed : '', from: Number(b.from) || 0, level: Number(b.level ?? 50) } };
+  } finally { cooking = false; }
+}
+async function keepAd(b) {
+  const src = maker.path(b.draft); if (!existsSync(src)) throw Object.assign(new Error('That draft is gone'), { code: 404 });
+  const old = b.id && Object.hasOwn(library, b.id) && library[b.id].kind === 'promo' ? library[b.id] : null, title = String(b.title || old?.title || '').trim().slice(0, 150); if (!title) throw Object.assign(new Error('Give it a name first'), { code: 400 });
+  let base = (cleanName(title) || 'ad').slice(0, 80), name = base + '.mp3'; for (let i = 2; existsSync(join(DATA, 'promo', name)); i++) name = `${base} ${i}.mp3`;
+  await fs.copyFile(src, join(DATA, 'promo', name)); const x = await addFile('promo', name); x.title = title;
+  if (old) { for (const k of ['sched', 'link', 'plays', 'crowd', 'last', 'today', 'on', 'script', 'made', 'added']) if (old[k] !== undefined) x[k] = old[k]; adLog.forEach(p => { if (p.id === old.id) p.id = x.id; }); await fs.writeFile(join(DATA, 'ads.jsonl.tmp'), adLog.map(p => JSON.stringify(p) + '\n').join('')); renameSync(join(DATA, 'ads.jsonl.tmp'), join(DATA, 'ads.jsonl'));
+    if (picked.has(old.id)) picked.set(x.id, picked.get(old.id)); adQueue = adQueue.map(i => i === old.id ? x.id : i); mkdirSync(join(DATA, 'replaced'), { recursive: true }); delete library[old.id]; await fs.rename(join(DATA, 'promo', old.name), join(DATA, 'replaced', Date.now() + ' ' + old.name)).catch(() => {}); }
+  if (typeof b.script === 'string') x.script = b.script.slice(0, 1500); if (b.made) x.made = { voice: String(b.made.voice || '').slice(0, 60), bed: String(b.made.bed || '').slice(0, 200), from: Number(b.made.from) || 0, level: Number(b.made.level ?? 50) };
+  save('library.json', library); await fs.rm(src, { force: true }); return { ok: true, id: x.id };
+}
+
 /* ---------- web ---------- */
 const sessions = new Map(Object.entries(load('sessions.json', {}))); const tries = [];
 const sha = s => createHash('sha256').update(s).digest('hex');
 const signedIn = req => { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; return !!t && (sessions.get(sha(t)) || 0) > Date.now(); };
 const json = (res, code, v) => { const b = JSON.stringify(v); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
-const body = async req => { let s = ''; for await (const c of req) { s += c; if (s.length > 100000) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
+const body = async (req, most = 100000) => { let s = ''; for await (const c of req) { s += c; if (s.length > most) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
 const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', listeners: total(), talking: !!mixer.voice }; };
 const hide = () => { const s = structuredClone(settings); for (const k of SECRETS) s[k] = !!s[k]; for (const x of s.sites) for (const k of SITE_SECRETS) x[k] = !!x[k]; return s; };
 const disk = async () => { const s = await fs.statfs(DATA); return s.bavail * s.bsize; };
@@ -255,11 +314,17 @@ async function upload(req, res, kind, raw) {
   } catch (err) { await fs.rm(tmp, { force: true }); if (!res.headersSent && !res.destroyed) json(res, 400, { error: /ffprobe|ffmpeg/.test(err.message) ? 'That file would not open as sound' : err.message }); }
 }
 
-const PAGES = { '/': 'index.html', '/desk': 'public/desk.html', '/ads': 'public/ads.html' };
+const PAGES = { '/': 'index.html', '/desk': 'public/desk.html', '/ads': 'public/ads.html', '/admin': 'public/admin.html' };
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'), p = u.pathname;
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'same-origin');
+    // PURPLE EDIT: ad company code runs on its own address, where it cannot touch the admin pages.
+    if (/^spot\./.test(req.headers.host || '')) { const f = p === '/frame' && spots.frame(u.searchParams.get('id')); res.writeHead(f ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(f || ''); }
+    if (p === '/api/hit' && req.method === 'POST') { res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 500) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {} if (h.k === 'view') views.view(ipOf(req)); else if ((h.k === 'ad' || h.k === 'tap') && spots.list.some(s => s.id === h.id)) views.ad(ipOf(req), h.id, h.k); return json(res, 200, { ok: true }); }
+    if (p === '/api/spot') { res.setHeader('access-control-allow-origin', '*'); const host = String(req.headers.host || ''); return json(res, 200, spots.show(spots.next(u.searchParams.get('not')), (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + host.replace(/^station\./, '') + '/')); }
+    if (p === '/api/pic') { const f = await (spots.pic(u.searchParams.get('id')) || Promise.resolve(null)); if (!f) return json(res, 404, {}); res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' }); return res.end(f); }
+    if (p === '/api/door') return json(res, 200, { url: SUPA, key: SUPA_PUBLIC, old: !auth.supabase });
     if (p === '/stream') {
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, {});
       res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'x-accel-buffering': 'no', connection: 'close' });
@@ -267,12 +332,12 @@ const server = http.createServer(async (req, res) => {
       if (crowd() >= 2000) return res.end();
       const id = /^[\w-]{8,40}$/.test(u.searchParams.get('l') || '') ? u.searchParams.get('l') : randomBytes(8).toString('hex');
       req.socket.setNoDelay(true); for (const c of recent) res.write(c);
-      if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(res);
-      const bye = () => { const s = lines.get(id); if (s) { s.delete(res); if (!s.size) lines.delete(id); } }; res.on('close', bye); res.on('error', bye); return;
+      if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(res); const t0 = Date.now(); let counted = false;
+      const bye = () => { if (!counted) { counted = true; views.listen((Date.now() - t0) / 1000); } const s = lines.get(id); if (s) { s.delete(res); if (!s.size) lines.delete(id); } }; res.on('close', bye); res.on('error', bye); return;
     }
     if (p === '/api/now') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, pub()); }
     if (PAGES[p] && req.method === 'GET') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'" });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' " + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
       return res.end(await fs.readFile(join(ROOT, PAGES[p])));
     }
     if (!p.startsWith('/api/')) return json(res, 404, { error: 'Nothing here' });
@@ -280,8 +345,15 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/login' && req.method === 'POST') {
       const now = Date.now(); while (tries.length && now - tries[0] > 300000) tries.shift();
       if (tries.length >= 15) return json(res, 429, { error: 'Too many tries. Wait five minutes.' });
-      const { password } = await body(req), h = scryptSync(String(password || ''), auth.salt, 32);
-      if (!timingSafeEqual(h, Buffer.from(auth.hash, 'hex'))) { tries.push(now); return json(res, 401, { error: 'Wrong password' }); }
+      const { password, token } = await body(req);
+      // PURPLE EDIT: Supabase says who you are. The old desk password stops working after the first Supabase sign in.
+      if (token) {
+        const a = await fetch(SUPA + '/rest/v1/rpc/station_is_admin', { method: 'POST', signal: AbortSignal.timeout(12000), headers: { apikey: SUPA_PUBLIC, authorization: 'Bearer ' + String(token).slice(0, 5000), 'content-type': 'application/json' }, body: '{}' }).catch(() => null);
+        if (!a) return json(res, 502, { error: 'Supabase did not answer' }); if (!a.ok || await a.json().catch(() => false) !== true) { tries.push(now); return json(res, 403, { error: 'That account does not run this station' }); }
+        if (!auth.supabase) { auth.supabase = true; save('auth.json', auth); sessions.clear(); }
+      } else if (auth.supabase) return json(res, 403, { error: 'The desk password is retired. Sign in on the admin page' });
+      const h = token ? null : scryptSync(String(password || ''), auth.salt, 32);
+      if (h && !timingSafeEqual(h, Buffer.from(auth.hash, 'hex'))) { tries.push(now); return json(res, 401, { error: 'Wrong password' }); }
       const t = randomBytes(24).toString('base64url'); for (const [k, v] of sessions) if (v < now) sessions.delete(k);
       sessions.set(sha(t), now + 90 * 864e5); save('sessions.json', Object.fromEntries(sessions));
       res.setHeader('set-cookie', `desk=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`); return json(res, 200, { ok: true });
@@ -290,6 +362,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/state') return json(res, 200, { ...pub(), position: mixer.position, seconds: library[mixer.current?.id]?.seconds || 0, sites: liveSites(), feeds: settings.sites.map(s => ({ id: s.id, name: s.name, status: feeds.get(s.id)?.status || 'off', problem: feeds.get(s.id)?.problem || '' })),
       said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, ads: Object.fromEntries(Object.values(library).filter(x => x.kind === 'promo').map(x => [x.id, status(x, Date.now(), settings.timezone)])), free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
     if (p === '/api/ads') return json(res, 200, adState());
+    if (p === '/api/admin') return json(res, 200, adminState());
+    if (p === '/api/voices') return json(res, 200, { voices: await maker.voiceList(settings.voiceKey) });
+    if (p === '/api/draft') { const f = await fs.readFile(maker.path(u.searchParams.get('id'))).catch(() => null); if (!f) return json(res, 404, { error: 'That draft is gone' }); res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': f.length, 'cache-control': 'no-store' }); return res.end(f); }
     if (p === '/api/listen') {
       const id = u.searchParams.get('id') || '', x = Object.hasOwn(library, id) && library[id]; if (!x) return json(res, 404, { error: 'That one is gone' });
       const f = await fs.readFile(join(DATA, x.kind, x.name)); if (f.length > 60e6) return json(res, 413, { error: 'Too long to preview' });
@@ -299,7 +374,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'PUT' && p === '/api/upload') return await upload(req, res, u.searchParams.get('kind'), u.searchParams.get('name') || '');
     if (req.method !== 'POST') return json(res, 405, {});
-    const b = await body(req);
+    const b = await body(req, p === '/api/spots' ? 900000 : 100000);
+    if (p === '/api/logout') { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; if (t) sessions.delete(sha(t)); save('sessions.json', Object.fromEntries(sessions)); return json(res, 200, { ok: true }); }
+    if (p === '/api/order') { if (b.id) moveSong(b.id, b.to); if (b.order && ['mine', 'shuffle', 'name'].includes(b.order) && b.order !== settings.order) { if (b.order === 'mine' && mixer.current?.kind === 'song') { orderAt = mixer.current.id; save('orderat.json', orderAt); } settings.order = b.order; save('settings.json', settings); bag = []; } return json(res, 200, { ok: true }); }
+    if (p === '/api/spots') return json(res, 200, await spots.put(b));
+    if (p === '/api/make') return json(res, 200, await makeAd(b));
+    if (p === '/api/keep') return json(res, 200, await keepAd(b));
+    if (p === '/api/trim') { const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x || x.kind !== 'promo') return json(res, 404, { error: 'That one is gone' }); return json(res, 200, { draft: await maker.trim(join(DATA, x.kind, x.name), b) }); }
     if (p === '/api/skip') { mixer.skip(); return json(res, 200, { ok: true }); }
     if (p === '/api/talk') { const e = await talkNow(); return json(res, e ? 409 : 200, e ? { error: e } : { ok: true }); }
     if (p === '/api/settings') { applySettings(b); return json(res, 200, hide()); }
@@ -319,7 +400,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.requestTimeout = 0; server.headersTimeout = 20000;
 
-const quit = () => { if (closing) return; closing = true; mixer.stop(); for (const f of feeds.values()) f.close(); enc.kill('SIGKILL'); process.exit(0); };
+const quit = () => { if (closing) return; closing = true; views.flush(); mixer.stop(); for (const f of feeds.values()) f.close(); enc.kill('SIGKILL'); process.exit(0); };
 process.on('SIGTERM', quit); process.on('SIGINT', quit);
 for (const x of Object.values(library)) if (x.kind === 'promo' && !x.sched?.grid) { if (PLANS[x.name]) seedAd(x); else { x.sched = clean(); x.link ||= ''; } } // ads from before the calendar carry on
 save('library.json', library);

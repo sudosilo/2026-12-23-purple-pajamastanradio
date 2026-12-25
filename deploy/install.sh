@@ -41,6 +41,11 @@ ReadWritePaths=$DATA
 [Install]
 WantedBy=multi-user.target
 U
+# PURPLE EDIT: use the ElevenLabs key this server already has, if the station has none
+if ! grep -qE '"voiceKey": "[^"]' "$DATA/settings.json" 2>/dev/null; then
+  K="$( { grep -rhsoE --include='*.env' --include='.env*' '(ELEVENLABS_API_KEY|ELEVEN_LABS_API_KEY|ELEVEN_API_KEY|XI_API_KEY)=.+' /opt /etc/default /root --exclude-dir=node_modules --exclude-dir=venv --exclude-dir=.git; grep -hsoE '(ELEVENLABS_API_KEY|ELEVEN_LABS_API_KEY|ELEVEN_API_KEY|XI_API_KEY)=.+' /etc/systemd/system/*.service /etc/systemd/system/*.service.d/*.conf; } | head -1 | cut -d= -f2- | tr -d "\"' \r" || true)"
+  if [ -n "$K" ]; then (umask 077; printf %s "$K" > "$DATA/voicekey.txt"); chown station:station "$DATA/voicekey.txt"; echo "ElevenLabs key: found on this server and given to the station"; else echo "ElevenLabs key: none found on this server"; fi
+else echo "ElevenLabs key: the station already has one"; fi
 systemctl daemon-reload; systemctl enable -q station; systemctl restart station
 IP="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"; SITE="station.${IP//./-}.sslip.io"
 if ! grep -qF "$SITE" "$CADDY"; then
@@ -49,7 +54,13 @@ if ! grep -qF "$SITE" "$CADDY"; then
   if ! caddy validate --config "$CADDY" --adapter caddyfile >/dev/null 2>&1; then cp "$CADDY.before-station" "$CADDY"; echo "STOP: Caddy refused the new address, so its old settings were put back"; exit 1; fi
   systemctl reload caddy
 fi
+# PURPLE EDIT: ad company code gets its own address, away from the admin pages
+SPOT="spot.${IP//./-}.sslip.io"
+if ! grep -qF "$SPOT" "$CADDY"; then
+  cp "$CADDY" "$CADDY.before-spot"; printf '\n%s {\n\treverse_proxy 127.0.0.1:%s\n}\n' "$SPOT" "$PORT" >> "$CADDY"
+  if caddy validate --config "$CADDY" --adapter caddyfile >/dev/null 2>&1; then systemctl reload caddy; else cp "$CADDY.before-spot" "$CADDY"; echo "Caddy refused the ad address, so its old settings were put back"; fi
+fi
 for i in $(seq 20); do curl -fs "http://127.0.0.1:$PORT/api/now" >/dev/null && break; [ "$i" = 20 ] && { echo "STOP: the station did not start"; journalctl -u station -n 15 --no-pager; exit 1; }; sleep 1; done
-echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Desk: $SITE/desk"; echo "Ad calendar: $SITE/ads"
+echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Admin: $SITE/admin"; echo "Desk: $SITE/desk"; echo "Ad calendar: $SITE/ads"
 [ -z "$PW" ] || echo "SAVE THIS, station desk password: $PW"
 df -h "$DATA" | tail -1; free -h | sed -n 2p; echo DONE
