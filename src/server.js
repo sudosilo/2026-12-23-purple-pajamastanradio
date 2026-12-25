@@ -238,6 +238,7 @@ function setFeeds() {
 mixer.on('block', b => { if (!enc.stdin.destroyed && enc.stdin.writableLength < 1764000) enc.stdin.write(b); for (const f of feeds.values()) f.write(b); });
 
 /* ---------- PURPLE EDIT: admin ---------- */
+const PLATFORM = process.env.PLATFORM_URL || 'https://adserver-production-8746bd10.up.railway.app'; // your ad platform
 const SUPA = process.env.SUPA_URL || 'https://zasyjjoypkpvyqdueums.supabase.co', SUPA_PUBLIC = 'sb_publishable_iFsIWHo1XN6bO6S5z5vJEg_k6IRq94z'; // the public half, made to be seen
 const views = new Views(load, save, () => settings.timezone), maker = new Maker(DATA);
 const vibes = new Vibes(DATA), tag = id => createHash('sha256').update(id).digest('base64url').slice(0, 12);
@@ -348,7 +349,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/now') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, pub()); }
     if (PAGES[p] && req.method === 'GET') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' " + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' " + PLATFORM + ' ' + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
       return res.end(await fs.readFile(join(ROOT, PAGES[p])));
     }
     if (!p.startsWith('/api/')) return json(res, 404, { error: 'Nothing here' });
@@ -374,6 +375,7 @@ const server = http.createServer(async (req, res) => {
       said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, ads: Object.fromEntries(Object.values(library).filter(x => x.kind === 'promo').map(x => [x.id, status(x, Date.now(), settings.timezone)])), free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
     if (p === '/api/ads') return json(res, 200, adState());
     if (p === '/api/admin') return json(res, 200, { ...adminState(), free: await disk(), keep: KEEP_FREE });
+    if (p === '/api/platform') { const r = await fetch(PLATFORM + '/stats', { signal: AbortSignal.timeout(10000) }).catch(() => null); if (!r?.ok) return json(res, 502, { error: 'Your ad platform did not answer' }); return json(res, 200, { ads: (await r.json()).slice(0, 500) }); }
     if (p === '/api/voices') return json(res, 200, { voices: await maker.voiceList(settings.voiceKey) });
     if (p === '/api/draft') { const f = await fs.readFile(maker.path(u.searchParams.get('id'))).catch(() => null); if (!f) return json(res, 404, { error: 'That draft is gone' }); res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': f.length, 'cache-control': 'no-store' }); return res.end(f); }
     if (p === '/api/listen') {

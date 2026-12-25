@@ -10,7 +10,7 @@ export class Spots {
   live() { return this.list.filter(s => s.on && (s.kind === 'code' ? s.code : s.title && s.link) && !(s.max && this.views.total(s.id).v >= s.max)); }
   // Ads that pay go first. Your own game ads only fill the space when nothing paid is running.
   next(skip) { const l = this.live(), paid = l.filter(s => s.kind === 'code' || s.rate > 0), pool = paid.length ? paid : l; if (!pool.length) return null; let s = pool[this.turn++ % pool.length]; if (s.id === skip && pool.length > 1) s = pool[this.turn++ % pool.length]; return s; }
-  show(s, frame) { if (!s) return {}; if (s.kind === 'code') { const [w, h] = SIZES[s.size] || SIZES['300x250']; return { id: s.id, kind: 'code', frame: frame + 'frame?id=' + s.id, w, h, more: this.live().length > 1 }; } return { id: s.id, kind: 'sponsor', title: s.title, text: s.text, button: s.button, link: s.link, pic: s.pic ? 'api/pic?id=' + s.id + '&v=' + s.pic : '', more: this.live().length > 1 }; }
+  show(s, frame) { if (!s) return {}; if (s.kind === 'code') { const [w, h] = SIZES[s.size] || SIZES['300x250']; return { id: s.id, kind: 'code', frame: frame + 'frame?id=' + s.id, w, h, more: this.live().length > 1, paid: true }; } return { id: s.id, kind: 'sponsor', title: s.title, text: s.text, button: s.button, link: s.link, pic: s.pic ? 'api/pic?id=' + s.id + '&v=' + s.pic : '', more: this.live().length > 1, paid: s.rate > 0 }; }
   async put(b) {
     if (b.remove) { this.list = this.list.filter(s => s.id !== b.id); await fs.rm(join(this.dir, String(b.id).replace(/\W/g, '') + '.jpg'), { force: true }); this.save('spots.json', this.list); return {}; }
     const old = this.list.find(s => s.id === b.id), str = (k, m) => (b[k] === undefined ? old?.[k] || '' : String(b[k])).trim().slice(0, m);
