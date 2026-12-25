@@ -10,6 +10,7 @@ import { countFor, Feed } from './sites.js';
 import { Views } from './views.js';
 import { Spots } from './spots.js';
 import { Maker } from './maker.js';
+import { Vibes } from './vibes.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -239,6 +240,9 @@ mixer.on('block', b => { if (!enc.stdin.destroyed && enc.stdin.writableLength < 
 /* ---------- PURPLE EDIT: admin ---------- */
 const SUPA = process.env.SUPA_URL || 'https://zasyjjoypkpvyqdueums.supabase.co', SUPA_PUBLIC = 'sb_publishable_iFsIWHo1XN6bO6S5z5vJEg_k6IRq94z'; // the public half, made to be seen
 const views = new Views(load, save, () => settings.timezone), maker = new Maker(DATA);
+const vibes = new Vibes(DATA), tag = id => createHash('sha256').update(id).digest('base64url').slice(0, 12);
+let before = null; mixer.on('start', it => { if (it.kind === 'song') { before = onSong; onSong = { id: it.id, t: Date.now() }; } else heldAt = Date.now(); });
+let onSong = null, heldAt = 0;
 const spots = new Spots(DATA, load, save, views, [{ id: 'bluebelt01', kind: 'sponsor', on: true, name: 'Blue Belt, our own game', title: 'Blue Belt', text: 'A clumsy ninja who trips a lot and never dies.', button: 'Play it', link: 'https://mohave.wtf/ninja', code: '', size: '300x250', pic: 0, rate: 0, max: 0 }]);
 every(20000, () => views.flush()); every(36e5, () => maker.tidy().catch(() => {}));
 const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
@@ -246,9 +250,9 @@ const adText = x => x.script || '';
 function adminState() {
   const songs = songList(), done = report(adLog, Date.now(), settings.timezone);
   return { ...pub(), order: settings.order, now: mixer.current?.id || '', coming: comingUp(8), listeners: total(), sites: liveSites(), days: views.report(30), history: history.map(h => [h.t, h.n]),
-    songs: songs.map(id => { const x = library[id]; return { id, title: x.title, seconds: x.seconds, on: x.on && !x.bad, plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
+    songs: songs.map(id => { const x = library[id]; return { id, title: x.title, name: x.name, size: x.size, bad: !!x.bad, added: x.added || 0, seconds: x.seconds, on: x.on && !x.bad, plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
     ads: Object.values(library).filter(x => x.kind === 'promo').sort((a, b) => a.added - b.added).map(x => ({ id: x.id, title: x.title, seconds: x.seconds, on: x.on, script: adText(x), made: x.made || {}, link: x.link || '', status: status(x, Date.now(), settings.timezone), numbers: { plays: done[x.id]?.plays || 0, heard: Math.round(done[x.id]?.heard || 0) } })),
-    spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
+    vibes: vibes.report(id => library[id]), spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
 }
 let cooking = false;
 async function makeAd(b) {
@@ -279,7 +283,7 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const signedIn = req => { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; return !!t && (sessions.get(sha(t)) || 0) > Date.now(); };
 const json = (res, code, v) => { const b = JSON.stringify(v); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
 const body = async (req, most = 100000) => { let s = ''; for await (const c of req) { s += c; if (s.length > most) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
-const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', listeners: total(), talking: !!mixer.voice }; };
+const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', listeners: total(), talking: !!mixer.voice }; };
 const hide = () => { const s = structuredClone(settings); for (const k of SECRETS) s[k] = !!s[k]; for (const x of s.sites) for (const k of SITE_SECRETS) x[k] = !!x[k]; return s; };
 const disk = async () => { const s = await fs.statfs(DATA); return s.bavail * s.bsize; };
 
@@ -322,6 +326,13 @@ const server = http.createServer(async (req, res) => {
     // PURPLE EDIT: ad company code runs on its own address, where it cannot touch the admin pages.
     if (/^spot\./.test(req.headers.host || '')) { const f = p === '/frame' && spots.frame(u.searchParams.get('id')); res.writeHead(f ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(f || ''); }
     if (p === '/api/hit' && req.method === 'POST') { res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 500) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {} if (h.k === 'view') views.view(ipOf(req)); else if ((h.k === 'ad' || h.k === 'tap') && spots.list.some(s => s.id === h.id)) views.ad(ipOf(req), h.id, h.k); return json(res, 200, { ok: true }); }
+    if (p === '/api/vibe' && req.method === 'POST') {
+      res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 500) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {}
+      const v = Number(h.v), who = String(h.who || ''); if (!Number.isFinite(v) || v < 0 || v > 100 || !/^[\w-]{12,60}$/.test(who)) return json(res, 400, { error: 'That slide did not read right' });
+      if (!lines.has(String(h.l))) return json(res, 409, { error: 'Tune in first' }); // only someone hearing it can vibe it
+      const now = mixer.current?.kind === 'song' && tag(mixer.current.id) === h.track ? { id: mixer.current.id, at: mixer.position } : before && Date.now() - onSong.t < 20000 && tag(before.id) === h.track ? { id: before.id, at: library[before.id]?.seconds || 0 } : onSong && Date.now() - heldAt < 20000 && tag(onSong.id) === h.track ? { id: onSong.id, at: 0 } : null;
+      if (!now) return json(res, 409, { error: 'That track is over' }); return vibes.add(who, now.id, Math.round(v), now.at) ? json(res, 200, { ok: true }) : json(res, 429, { error: 'Easy on the slider' });
+    }
     if (p === '/api/spot') { res.setHeader('access-control-allow-origin', '*'); const host = String(req.headers.host || ''); return json(res, 200, spots.show(spots.next(u.searchParams.get('not')), (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + host.replace(/^station\./, '') + '/')); }
     if (p === '/api/pic') { const f = await (spots.pic(u.searchParams.get('id')) || Promise.resolve(null)); if (!f) return json(res, 404, {}); res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' }); return res.end(f); }
     if (p === '/api/door') return json(res, 200, { url: SUPA, key: SUPA_PUBLIC, old: !auth.supabase });
@@ -362,7 +373,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/state') return json(res, 200, { ...pub(), position: mixer.position, seconds: library[mixer.current?.id]?.seconds || 0, sites: liveSites(), feeds: settings.sites.map(s => ({ id: s.id, name: s.name, status: feeds.get(s.id)?.status || 'off', problem: feeds.get(s.id)?.problem || '' })),
       said, problems, histVer: history.at(-1)?.t || 0, history: Number(u.searchParams.get('hist')) === (history.at(-1)?.t || 0) ? undefined : history.map(h => [h.t, h.n]), spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, ads: Object.fromEntries(Object.values(library).filter(x => x.kind === 'promo').map(x => [x.id, status(x, Date.now(), settings.timezone)])), free: await disk(), keep: KEEP_FREE, libVer, library: Number(u.searchParams.get('lib')) === libVer ? undefined : Object.values(library).map(({ gain, ...x }) => x), settings: hide() });
     if (p === '/api/ads') return json(res, 200, adState());
-    if (p === '/api/admin') return json(res, 200, adminState());
+    if (p === '/api/admin') return json(res, 200, { ...adminState(), free: await disk(), keep: KEEP_FREE });
     if (p === '/api/voices') return json(res, 200, { voices: await maker.voiceList(settings.voiceKey) });
     if (p === '/api/draft') { const f = await fs.readFile(maker.path(u.searchParams.get('id'))).catch(() => null); if (!f) return json(res, 404, { error: 'That draft is gone' }); res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': f.length, 'cache-control': 'no-store' }); return res.end(f); }
     if (p === '/api/listen') {
