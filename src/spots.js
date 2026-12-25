@@ -7,6 +7,8 @@ const SIZES = { '300x250': [300, 250], '320x50': [320, 50], '320x100': [320, 100
 
 export class Spots {
   constructor(dir, load, save, views, first) { this.dir = join(dir, 'spots'); mkdirSync(this.dir, { recursive: true }); this.save = save; this.views = views; this.list = load('spots.json', null) || first; this.turn = 0; }
+  // PURPLE EDIT: ads that ship with the station go in once each, so one you delete or change stays that way.
+  ship(ads, done, keep) { const add = ads.filter(a => !done.includes(a.id)); if (!add.length) return; for (const a of add) if (!this.list.some(s => s.id === a.id)) this.list.push(a); this.save('spots.json', this.list); keep([...done, ...add.map(a => a.id)]); }
   live() { return this.list.filter(s => s.on && (s.kind === 'code' ? s.code : s.title && s.link) && !(s.max && this.views.total(s.id).v >= s.max)); }
   // Ads that pay go first. Your own game ads only fill the space when nothing paid is running.
   next(skip) { const l = this.live(), paid = l.filter(s => s.kind === 'code' || s.rate > 0), pool = paid.length ? paid : l; if (!pool.length) return null; let s = pool[this.turn++ % pool.length]; if (s.id === skip && pool.length > 1) s = pool[this.turn++ % pool.length]; return s; }

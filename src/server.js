@@ -245,6 +245,7 @@ const vibes = new Vibes(DATA), tag = id => createHash('sha256').update(id).diges
 let before = null; mixer.on('start', it => { if (it.kind === 'song') { before = onSong; onSong = { id: it.id, t: Date.now() }; } else heldAt = Date.now(); });
 let onSong = null, heldAt = 0;
 const spots = new Spots(DATA, load, save, views, [{ id: 'bluebelt01', kind: 'sponsor', on: true, name: 'Blue Belt, our own game', title: 'Blue Belt', text: 'A clumsy ninja who trips a lot and never dies.', button: 'Play it', link: 'https://mohave.wtf/ninja', code: '', size: '300x250', pic: 0, rate: 0, max: 0 }]);
+if (!process.env.NO_SHIPPED_ADS) try { spots.ship(JSON.parse(readFileSync(new URL('../promo/page-ads.json', import.meta.url), 'utf8')), load('shipped-ads.json', []), d => save('shipped-ads.json', d)); } catch (e) { console.error('shipped page ads', e.message); }
 every(20000, () => views.flush()); every(36e5, () => maker.tidy().catch(() => {}));
 const ipOf = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
 const adText = x => x.script || '';
