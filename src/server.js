@@ -11,6 +11,7 @@ import { Views } from './views.js';
 import { Spots } from './spots.js';
 import { Maker } from './maker.js';
 import { Vibes } from './vibes.js';
+import { Stems } from './stems.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -242,6 +243,7 @@ const PLATFORM = process.env.PLATFORM_URL || 'https://adserver-production-8746bd
 const SUPA = process.env.SUPA_URL || 'https://zasyjjoypkpvyqdueums.supabase.co', SUPA_PUBLIC = 'sb_publishable_iFsIWHo1XN6bO6S5z5vJEg_k6IRq94z'; // the public half, made to be seen
 const views = new Views(load, save, () => settings.timezone), maker = new Maker(DATA);
 const vibes = new Vibes(DATA), tag = id => createHash('sha256').update(id).digest('base64url').slice(0, 12);
+const stems = new Stems(DATA, load, save, tag, problem), songOf = t => Object.values(library).find(x => x.kind === 'song' && stems.has(x.id) && tag(x.id) === t);
 let before = null; mixer.on('start', it => { if (it.kind === 'song') { before = onSong; onSong = { id: it.id, t: Date.now() }; } else heldAt = Date.now(); });
 let onSong = null, heldAt = 0;
 const spots = new Spots(DATA, load, save, views, [{ id: 'bluebelt01', kind: 'sponsor', on: true, name: 'Blue Belt, our own game', title: 'Blue Belt', text: 'A clumsy ninja who trips a lot and never dies.', button: 'Play it', link: 'https://mohave.wtf/ninja', code: '', size: '300x250', pic: 0, rate: 0, max: 0 }]);
@@ -252,9 +254,9 @@ const adText = x => x.script || '';
 function adminState() {
   const songs = songList(), done = report(adLog, Date.now(), settings.timezone);
   return { ...pub(), order: settings.order, now: mixer.current?.id || '', coming: comingUp(8), listeners: total(), sites: liveSites(), days: views.report(30), history: history.map(h => [h.t, h.n]),
-    songs: songs.map(id => { const x = library[id]; return { id, title: x.title, name: x.name, size: x.size, bad: !!x.bad, added: x.added || 0, seconds: x.seconds, on: x.on && !x.bad, plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
+    songs: songs.map(id => { const x = library[id]; return { id, title: x.title, name: x.name, size: x.size, bad: !!x.bad, added: x.added || 0, seconds: x.seconds, on: x.on && !x.bad, stems: stems.state(id), plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
     ads: Object.values(library).filter(x => x.kind === 'promo').sort((a, b) => a.added - b.added).map(x => ({ id: x.id, title: x.title, seconds: x.seconds, on: x.on, script: adText(x), made: x.made || {}, link: x.link || '', status: status(x, Date.now(), settings.timezone), numbers: { plays: done[x.id]?.plays || 0, heard: Math.round(done[x.id]?.heard || 0) } })),
-    vibes: vibes.report(id => library[id]), spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
+    vibes: vibes.report(id => library[id]), fixes: stems.fixes(id => library[id]), spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
 }
 let cooking = false;
 async function makeAd(b) {
@@ -285,7 +287,7 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const signedIn = req => { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; return !!t && (sessions.get(sha(t)) || 0) > Date.now(); };
 const json = (res, code, v) => { const b = JSON.stringify(v); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
 const body = async (req, most = 100000) => { let s = ''; for await (const c of req) { s += c; if (s.length > most) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
-const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', listeners: total(), talking: !!mixer.voice }; };
+const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', ...(it?.kind === 'song' && stems.has(it.id) ? { stems: true, at: Math.round(mixer.position * 100) / 100 } : {}), listeners: total(), talking: !!mixer.voice }; };
 const hide = () => { const s = structuredClone(settings); for (const k of SECRETS) s[k] = !!s[k]; for (const x of s.sites) for (const k of SITE_SECRETS) x[k] = !!x[k]; return s; };
 const disk = async () => { const s = await fs.statfs(DATA); return s.bavail * s.bsize; };
 
@@ -305,6 +307,16 @@ function applySettings(n) {
     for (const k of SITE_SECRETS) out[k] = typeof x[k] === 'string' ? x[k].trim() : old[k] || ''; return out;
   });
   settings = s; save('settings.json', s); setFeeds(); poll();
+}
+
+// PURPLE EDIT: the layers of a song, as the zip from Suno or as loose sound files.
+async function stemFile(req, res, q) {
+  const id = q.get('id') || '', name = cleanName(q.get('name') || '').replace(/~/g, ''), e = extname(name).toLowerCase(); if (!Object.hasOwn(library, id) || library[id].kind !== 'song') return json(res, 404, { error: 'That song is gone' });
+  if (e !== '.zip' && !EXT.has(e)) return json(res, 400, { error: 'That is not a zip or a sound file' }); const size = Number(req.headers['content-length'] || 0); if (!size) return json(res, 411, { error: 'Empty file' }); if (size > 3e9) return json(res, 413, { error: 'That file is over 3 GB' });
+  if (await disk() - size * 2.5 < KEEP_FREE) return json(res, 507, { error: 'The server is down to the space saved for other projects' });
+  const to = join(stems.inbox(q.get('batch')), String(Math.min(99, Math.max(0, parseInt(q.get('n')) || 0))) + '~' + name);
+  try { await new Promise((ok, bad) => { const w = createWriteStream(to); req.on('aborted', () => { w.destroy(); bad(new Error('Upload stopped')); }); req.on('error', bad); w.on('error', bad); w.on('finish', ok); req.pipe(w); }); json(res, 200, { ok: true }); }
+  catch { await fs.rm(to, { force: true }); if (!res.headersSent && !res.destroyed) json(res, 400, { error: 'The upload stopped partway' }); }
 }
 
 async function upload(req, res, kind, raw) {
@@ -335,6 +347,17 @@ const server = http.createServer(async (req, res) => {
       const now = mixer.current?.kind === 'song' && tag(mixer.current.id) === h.track ? { id: mixer.current.id, at: mixer.position } : before && Date.now() - onSong.t < 20000 && tag(before.id) === h.track ? { id: before.id, at: library[before.id]?.seconds || 0 } : onSong && Date.now() - heldAt < 20000 && tag(onSong.id) === h.track ? { id: onSong.id, at: 0 } : null;
       if (!now) return json(res, 409, { error: 'That track is over' }); return vibes.add(who, now.id, Math.round(v), now.at) ? json(res, 200, { ok: true }) : json(res, 429, { error: 'Easy on the slider' });
     }
+    if (p === '/api/layers' || p === '/api/layer') {
+      res.setHeader('access-control-allow-origin', '*'); const x = songOf(u.searchParams.get('track') || ''); if (!x) return json(res, 404, { error: 'No layers for that one' });
+      if (p === '/api/layers') return json(res, 200, { ...stems.list(x.id), gain: x.gain });
+      const f = stems.piece(x.id, u.searchParams.get('k'), Number(u.searchParams.get('n'))), d = f && await fs.readFile(f).catch(() => null); if (!d) return json(res, 404, {}); res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': d.length, 'cache-control': 'public, max-age=86400' }); return res.end(d);
+    }
+    if (p === '/api/mix' && req.method === 'POST') {
+      res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 600) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {}
+      if (!/^[\w-]{12,60}$/.test(String(h.who || ''))) return json(res, 400, { error: 'That change did not read right' }); if (!lines.has(String(h.l))) return json(res, 409, { error: 'Tune in first' }); const x = songOf(String(h.track || '')); if (!x) return json(res, 409, { error: 'That track is over' });
+      stems.add(String(h.who), x.id, h.k, h.set); return json(res, 200, { ok: true });
+    }
+    if (p === '/stems.js' || p === '/pitch.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(await fs.readFile(join(ROOT, p.slice(1)))); }
     if (p === '/api/spot') { res.setHeader('access-control-allow-origin', '*'); const host = String(req.headers.host || ''); return json(res, 200, spots.show(spots.next(u.searchParams.get('not')), (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + host.replace(/^station\./, '') + '/')); }
     if (p === '/api/pic') { const f = await (spots.pic(u.searchParams.get('id')) || Promise.resolve(null)); if (!f) return json(res, 404, {}); res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' }); return res.end(f); }
     if (p === '/api/door') return json(res, 200, { url: SUPA, key: SUPA_PUBLIC, old: !auth.supabase });
@@ -387,6 +410,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': f.length }); return res.end(f);
     }
     if (req.method === 'PUT' && p === '/api/upload') return await upload(req, res, u.searchParams.get('kind'), u.searchParams.get('name') || '');
+    if (req.method === 'PUT' && p === '/api/stems') return await stemFile(req, res, u.searchParams);
     if (req.method !== 'POST') return json(res, 405, {});
     const b = await body(req, p === '/api/spots' ? 900000 : 100000);
     if (p === '/api/logout') { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; if (t) sessions.delete(sha(t)); save('sessions.json', Object.fromEntries(sessions)); return json(res, 200, { ok: true }); }
@@ -395,12 +419,16 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/make') return json(res, 200, await makeAd(b));
     if (p === '/api/keep') return json(res, 200, await keepAd(b));
     if (p === '/api/trim') { const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x || x.kind !== 'promo') return json(res, 404, { error: 'That one is gone' }); return json(res, 200, { draft: await maker.trim(join(DATA, x.kind, x.name), b) }); }
+    if (p === '/api/stems') {
+      const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x || x.kind !== 'song') return json(res, 404, { error: 'That song is gone' });
+      if (b.settle) stems.settle(x.id, b.settle); else if (b.remove) await stems.drop(x.id); else stems.start(x.id, { title: x.title, seconds: x.seconds }, b.batch); return json(res, 200, { ok: true });
+    }
     if (p === '/api/skip') { mixer.skip(); return json(res, 200, { ok: true }); }
     if (p === '/api/talk') { const e = await talkNow(); return json(res, e ? 409 : 200, e ? { error: e } : { ok: true }); }
     if (p === '/api/settings') { applySettings(b); return json(res, 200, hide()); }
     if (p === '/api/item') {
       const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x) return json(res, 404, { error: 'That one is gone' });
-      if (b.remove) { await fs.rm(join(DATA, x.kind, x.name), { force: true }); delete library[x.id]; }
+      if (b.remove) { await fs.rm(join(DATA, x.kind, x.name), { force: true }); delete library[x.id]; await stems.drop(x.id); }
       if (typeof b.on === 'boolean') { x.on = b.on; if (b.on) x.bad = false; }
       if (typeof b.title === 'string' && b.title.trim()) x.title = b.title.trim().slice(0, 150);
       if (b.sched && x.kind === 'promo') x.sched = clean({ ...x.sched, ...b.sched });
