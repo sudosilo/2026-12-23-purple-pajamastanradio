@@ -8,5 +8,105 @@
   "title": "Blue Belt, short",
   "link": "mohave.wtf/ninja",
   "weight": 2
+ },
+ "floor-scrubber-radio-long-v1.mp3": {
+  "title": "Floor Scrubber Simulator, long",
+  "link": "sudosilo.itch.io/floor-scrubber",
+  "weight": 1
+ },
+ "floor-scrubber-radio-short-v1.mp3": {
+  "title": "Floor Scrubber Simulator, short",
+  "link": "sudosilo.itch.io/floor-scrubber",
+  "weight": 2
+ },
+ "fairing-radio-long-v1.mp3": {
+  "title": "Fairing, long",
+  "link": "sudosilo.itch.io/fairing",
+  "weight": 1
+ },
+ "fairing-radio-short-v1.mp3": {
+  "title": "Fairing, short",
+  "link": "sudosilo.itch.io/fairing",
+  "weight": 2
+ },
+ "ascend-radio-long-v1.mp3": {
+  "title": "Ascend, long",
+  "link": "sudosilo.itch.io/ascend",
+  "weight": 1
+ },
+ "ascend-radio-short-v1.mp3": {
+  "title": "Ascend, short",
+  "link": "sudosilo.itch.io/ascend",
+  "weight": 2
+ },
+ "tile-topia-radio-long-v1.mp3": {
+  "title": "Tile-topia, long",
+  "link": "sudosilo.itch.io/tile-topia",
+  "weight": 1
+ },
+ "tile-topia-radio-short-v1.mp3": {
+  "title": "Tile-topia, short",
+  "link": "sudosilo.itch.io/tile-topia",
+  "weight": 2
+ },
+ "packet-baron-radio-long-v1.mp3": {
+  "title": "Packet Baron, long",
+  "link": "sudosilo.itch.io/packet-baron",
+  "weight": 1
+ },
+ "packet-baron-radio-short-v1.mp3": {
+  "title": "Packet Baron, short",
+  "link": "sudosilo.itch.io/packet-baron",
+  "weight": 2
+ },
+ "mobbyhill-radio-long-v1.mp3": {
+  "title": "MobbyHill, long",
+  "link": "sudosilo.itch.io/mobbyhill",
+  "weight": 1
+ },
+ "mobbyhill-radio-short-v1.mp3": {
+  "title": "MobbyHill, short",
+  "link": "sudosilo.itch.io/mobbyhill",
+  "weight": 2
+ },
+ "sky-flow-radio-long-v1.mp3": {
+  "title": "Sky Flow, long",
+  "link": "sudosilo.itch.io/skyflow-orange",
+  "weight": 1
+ },
+ "sky-flow-radio-short-v1.mp3": {
+  "title": "Sky Flow, short",
+  "link": "sudosilo.itch.io/skyflow-orange",
+  "weight": 2
+ },
+ "mill-ionaire-radio-long-v1.mp3": {
+  "title": "Mill-ionaire, long",
+  "link": "sudosilo.itch.io/mill-ionaire",
+  "weight": 1
+ },
+ "mill-ionaire-radio-short-v1.mp3": {
+  "title": "Mill-ionaire, short",
+  "link": "sudosilo.itch.io/mill-ionaire",
+  "weight": 2
+ },
+ "gladhand-dockyard-radio-long-v1.mp3": {
+  "title": "Gladhand Dockyard, long",
+  "link": "sudosilo.itch.io/gladhand-dockyard",
+  "weight": 1
+ },
+ "gladhand-dockyard-radio-short-v1.mp3": {
+  "title": "Gladhand Dockyard, short",
+  "link": "sudosilo.itch.io/gladhand-dockyard",
+  "weight": 2
+ },
+ "edmia-radio-long-v1.mp3": {
+  "title": "EDMIA, long",
+  "link": "sudosilo.itch.io/edmia",
+  "weight": 1
+ },
+ "edmia-radio-short-v1.mp3": {
+  "title": "EDMIA, short",
+  "link": "sudosilo.itch.io/edmia",
+  "weight": 2
  }
 }
