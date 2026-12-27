@@ -7,7 +7,7 @@ class Layers {
     if (this.bend === undefined) this.bend = await (this.ctx.audioWorklet?.addModule('pitch.js') ?? Promise.reject()).then(() => true, () => false);
     this.out = this.ctx.createGain(); this.out.gain.value = 0; this.vol = this.ctx.createGain(); this.vol.gain.value = this.loud ?? 1; const cap = this.ctx.createDynamicsCompressor(); Object.assign(cap.threshold, { value: -3 }); cap.knee.value = 2; cap.ratio.value = 20; cap.attack.value = .003; cap.release.value = .15; this.cap = cap;
     this.out.connect(cap).connect(this.vol).connect(this.ctx.destination); this.rows = this.info.stems.map(s => { const c = this.ctx, o = { ...s, set: { level: 100, pitch: 0, bass: 0, treble: 0 } }; o.in = c.createGain(); o.lo = c.createBiquadFilter(); o.lo.type = 'lowshelf'; o.lo.frequency.value = 220; o.hi = c.createBiquadFilter(); o.hi.type = 'highshelf'; o.hi.frequency.value = 3500; o.g = c.createGain(); o.g.gain.value = this.info.gain;
-      if (this.bend) { o.p = new AudioWorkletNode(c, 'pitch', { outputChannelCount: [2] }); o.in.connect(o.p).connect(o.lo); } else o.in.connect(o.lo); o.lo.connect(o.hi).connect(o.g).connect(this.out); return o; });
+      if (this.bend) { o.p = new AudioWorkletNode(c, 'pitch', { outputChannelCount: [2] }); o.in.connect(o.p).connect(o.lo); } else o.in.connect(o.lo); o.an = c.createAnalyser(); o.an.fftSize = 2048; o.an.smoothingTimeConstant = .6; o.db = new Float32Array(o.an.frequencyBinCount); o.lo.connect(o.hi).connect(o.g).connect(this.out); o.g.connect(o.an); return o; });
     this.got = new Map(); this.src = new Set(); return this.rows;
   }
   // Waits until the pieces it needs are here, then comes in at the spot the live station has reached by then.

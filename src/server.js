@@ -12,6 +12,7 @@ import { Spots } from './spots.js';
 import { Maker } from './maker.js';
 import { Vibes } from './vibes.js';
 import { Stems } from './stems.js';
+import { Bars } from './bars.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -236,7 +237,7 @@ function setFeeds() {
   for (const [id, f] of feeds) { const w = want.get(id); if (!w || w.server !== f.site.server || w.streamKey !== f.site.streamKey) { f.close(); feeds.delete(id); } }
   for (const [id, s] of want) if (!feeds.has(id)) feeds.set(id, new Feed(s, DATA));
 }
-mixer.on('block', b => { if (!enc.stdin.destroyed && enc.stdin.writableLength < 1764000) enc.stdin.write(b); for (const f of feeds.values()) f.write(b); });
+const bars = new Bars(); mixer.on('block', b => { bars.add(b); if (!enc.stdin.destroyed && enc.stdin.writableLength < 1764000) enc.stdin.write(b); for (const f of feeds.values()) f.write(b); });
 
 /* ---------- PURPLE EDIT: admin ---------- */
 const PLATFORM = process.env.PLATFORM_URL || 'https://adserver-production-8746bd10.up.railway.app'; // your ad platform
@@ -371,6 +372,7 @@ const server = http.createServer(async (req, res) => {
       if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(res); const t0 = Date.now(); let counted = false;
       const bye = () => { if (!counted) { counted = true; views.listen((Date.now() - t0) / 1000); } const s = lines.get(id); if (s) { s.delete(res); if (!s.size) lines.delete(id); } }; res.on('close', bye); res.on('error', bye); return;
     }
+    if (p === '/api/bars') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, bars.since(parseInt(u.searchParams.get('after')))); }
     if (p === '/api/now') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, pub()); }
     if (PAGES[p] && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' " + PLATFORM + ' ' + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
