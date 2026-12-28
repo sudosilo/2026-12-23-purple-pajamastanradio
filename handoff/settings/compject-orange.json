@@ -1,0 +1,1 @@
+{"seed": 81, "bpm": 123.0, "cycles": 4, "layers": true, "intro": [0, 1, 3, 4, 5, 7, 8], "outro": [18, 19, 20], "sources": [{"bpm": 123.0, "semi": 0, "shift": 0, "drums": "k_drums.wav", "bass": "k_bass.wav", "mel": "k_mel.wav", "wind": "k_w.wav"}, {"bpm": 123.0, "semi": 0, "shift": 7.805, "drums": "l_drums.wav", "bass": "l_bass.wav", "mel": "l_mel.wav", "brk": "l_brk.wav"}]}

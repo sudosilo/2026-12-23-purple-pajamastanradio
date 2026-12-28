@@ -1,0 +1,374 @@
+{
+ "cl1": {
+  "layers": true,
+  "nofade": 1,
+  "morebrk": 1,
+  "pair": 1,
+  "fitw": 4,
+  "seed": 201,
+  "bpm": 122.0,
+  "windfrom": 1,
+  "story": [
+   [
+    "deep",
+    10
+   ],
+   [
+    "answer",
+    10
+   ],
+   [
+    "climb",
+    4
+   ],
+   [
+    "peak",
+    10
+   ]
+  ],
+  "intro": [
+   20,
+   21,
+   22,
+   24
+  ],
+  "outro": [],
+  "sources": [
+   {
+    "bpm": 122.0,
+    "semi": 0,
+    "shift": 13.573,
+    "drums": "h_drums.wav",
+    "bass": "h_bass.wav",
+    "mel": "h_mel.wav",
+    "wind": "h_w.wav"
+   },
+   {
+    "bpm": 121.0,
+    "semi": -1,
+    "shift": 0.005,
+    "drums": "i_drums.wav",
+    "bass": "i_bass.wav",
+    "mel": "i_mel.wav",
+    "brk": "i_brk.wav"
+   },
+   {
+    "bpm": 123.0,
+    "semi": -1,
+    "shift": 0,
+    "drums": "k_drums.wav",
+    "bass": "k_bass.wav",
+    "mel": "k_mel.wav",
+    "wind": "k_w.wav"
+   },
+   {
+    "bpm": 123.0,
+    "semi": -1,
+    "shift": 7.805,
+    "drums": "l_drums.wav",
+    "bass": "l_bass.wav",
+    "mel": "l_mel.wav",
+    "brk": "l_brk.wav"
+   }
+  ]
+ },
+ "cl2": {
+  "layers": true,
+  "nofade": 1,
+  "morebrk": 1,
+  "pair": 1,
+  "fitw": 4,
+  "seed": 202,
+  "bpm": 150.0,
+  "tg": {
+   "mel": -23.5,
+   "wind": -22.5,
+   "brk": -18,
+   "drums": -22
+  },
+  "story": [
+   [
+    "answer",
+    8
+   ],
+   [
+    "deep",
+    8
+   ],
+   [
+    "myth",
+    6
+   ],
+   [
+    "climb",
+    4
+   ],
+   [
+    "peak",
+    12
+   ],
+   [
+    "answer",
+    8
+   ],
+   [
+    "peak",
+    4
+   ]
+  ],
+  "intro": [],
+  "outro": [],
+  "sources": [
+   {
+    "bpm": 150.0,
+    "semi": 0,
+    "shift": 0.39,
+    "drums": "t1_drums.wav",
+    "bass": "t1_bass.wav",
+    "mel": "t1_mel.wav",
+    "wind": "t1_w.wav"
+   },
+   {
+    "bpm": 150.0,
+    "semi": 0,
+    "shift": 6.435,
+    "drums": "t2_drums.wav",
+    "bass": "t2_bass.wav",
+    "mel": "t2_mel.wav",
+    "brk": "t2_brk.wav",
+    "wind": "t2_w.wav"
+   },
+   {
+    "bpm": 147.0,
+    "semi": -3,
+    "shift": 0,
+    "drums": "M_drums.wav",
+    "bass": "M_bass.wav",
+    "mel": "M_mel.wav",
+    "wind": "M_wind.wav",
+    "brk": "M_brk.wav"
+   }
+  ],
+  "nodrums": [
+   1,
+   9,
+   33
+  ]
+ },
+ "cl3": {
+  "layers": true,
+  "nofade": 1,
+  "morebrk": 1,
+  "pair": 1,
+  "fitw": 4,
+  "free": 1,
+  "seed": 203,
+  "bpm": 180.0,
+  "tg": {
+   "mel": -23.5,
+   "wind": -23,
+   "brk": -18
+  },
+  "story": [
+   [
+    "peak",
+    8
+   ],
+   [
+    "answer",
+    12
+   ],
+   [
+    "myth",
+    8
+   ],
+   [
+    "climb",
+    6
+   ],
+   [
+    "peak",
+    16
+   ],
+   [
+    "deep",
+    4
+   ],
+   [
+    "answer",
+    6
+   ]
+  ],
+  "intro": [],
+  "outro": [],
+  "sources": [
+   {
+    "bpm": 180.0,
+    "semi": 0,
+    "shift": 0,
+    "drums": "v1_drums.wav",
+    "bass": "v1_bass.wav",
+    "mel": "v1_mel.wav",
+    "wind": "v1_wind.wav",
+    "brk": "v1_brk.wav"
+   },
+   {
+    "bpm": 180.0,
+    "semi": 0,
+    "shift": 0,
+    "drums": "v2_drums.wav",
+    "bass": "v2_bass.wav",
+    "mel": "v2_mel.wav",
+    "wind": "v2_wind.wav"
+   },
+   {
+    "bpm": 180.0,
+    "semi": 0,
+    "shift": 0,
+    "drums": "v3_drums.wav",
+    "bass": "v3_bass.wav",
+    "mel": "v3_mel.wav",
+    "brk": "v3_brk.wav"
+   },
+   {
+    "bpm": 173.0,
+    "semi": 1,
+    "shift": 0,
+    "drums": "D1_drums.wav",
+    "bass": "D1_bass.wav",
+    "mel": "D1_mel.wav",
+    "brk": "D1_brk.wav"
+   },
+   {
+    "bpm": 173.0,
+    "semi": 1,
+    "shift": 0,
+    "drums": "D2_drums.wav",
+    "bass": "D2_bass.wav",
+    "mel": "D2_mel.wav",
+    "wind": "D2_wind.wav",
+    "brk": "D2_brk.wav"
+   }
+  ],
+  "nowind": [
+   3,
+   8,
+   9,
+   10,
+   12,
+   15,
+   21,
+   25,
+   27,
+   28,
+   31,
+   32,
+   33,
+   34,
+   36,
+   43,
+   84,
+   88,
+   89
+  ],
+  "thin": [
+   63,
+   64,
+   65,
+   67,
+   68,
+   69,
+   73,
+   74,
+   75,
+   80
+  ]
+ },
+ "cl4": {
+  "layers": true,
+  "nofade": 1,
+  "morebrk": 1,
+  "pair": 1,
+  "fitw": 4,
+  "free": 1,
+  "seed": 204,
+  "bpm": 212.0,
+  "tg": {
+   "mel": -23,
+   "wind": -22.5,
+   "brk": -19.5
+  },
+  "story": [
+   [
+    "myth",
+    8
+   ],
+   [
+    "deep",
+    10
+   ],
+   [
+    "answer",
+    14
+   ],
+   [
+    "climb",
+    4
+   ],
+   [
+    "peak",
+    14
+   ],
+   [
+    "answer",
+    8
+   ],
+   [
+    "myth",
+    6
+   ]
+  ],
+  "intro": [],
+  "outro": [
+   17,
+   18,
+   19,
+   20,
+   23,
+   24
+  ],
+  "nodrums": [
+   36
+  ],
+  "sources": [
+   {
+    "bpm": 212.0,
+    "semi": 4,
+    "shift": 0,
+    "drums": "O1_drums.wav",
+    "bass": "O1_bass.wav",
+    "mel": "O1_mel.wav",
+    "wind": "O1_wind.wav"
+   },
+   {
+    "bpm": 212.0,
+    "semi": -1,
+    "shift": 0,
+    "drums": "O2_drums.wav",
+    "bass": "O2_bass.wav",
+    "mel": "O2_mel.wav",
+    "brk": "O2_brk.wav"
+   },
+   {
+    "bpm": 212.0,
+    "semi": 4,
+    "shift": 0,
+    "drums": "O3_drums.wav",
+    "bass": "O3_bass.wav",
+    "mel": "O3_mel.wav",
+    "wind": "O3_wind.wav",
+    "brk": "O3_brk.wav"
+   }
+  ]
+ }
+}

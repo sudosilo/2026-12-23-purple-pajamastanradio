@@ -1,0 +1,3 @@
+"""Where the kick click lands after the section grid, in milliseconds. python3 kicktime.py name.wav bpm shift. Use this, not the low rumble. ORANGE PHONE EDIT"""
+import sys,numpy as np,librosa
+f,bpm,sh=sys.argv[1],float(sys.argv[2]),float(sys.argv[3]);y,sr=librosa.load(f,sr=22050);S=librosa.power_to_db(librosa.feature.melspectrogram(y=y,sr=sr,hop_length=32,n_fft=512,n_mels=40),top_db=70);T=60/bpm;w=np.maximum(0,S[:4,4:]-S[:4,:-4]).mean(0);ph=((np.arange(len(w))+2)*32/sr-sh+.1)%T;h=np.convolve(np.histogram(ph,bins=123,range=(0,T),weights=w)[0],np.ones(3),'same');print(f,int(1000*((np.argmax(h)+.5)*T/123)-100))

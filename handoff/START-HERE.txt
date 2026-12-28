@@ -1,0 +1,56 @@
+Music and radio handoff
+Last changed 2026-12-28 by Orange Claude.
+
+What this is. This is the working manual for the long mixes and the radio station. Any Claude can pick up the work from it. The files live in the GitHub repo sudosilo/2026-12-23-purple-pajamastanradio, in the folder named handoff. The repo is always newer than any PDF, so read the repo first if you can reach it.
+
+HOW TO TAKE OVER
+Read this file, then the first two pages of MUSIC.txt. Read the rest of MUSIC.txt when you build a mix. Then look at the newest lines of the log at the bottom of this file, and start with the first open item under Where things stand.
+Say one line to Orange about what you are starting with, then do it. Do not ask him to explain the project again.
+Check these before you promise anything. Can you push to the repo. Is the laptop connected to your account. Is Suno open in Claude in Chrome on the laptop. The laptop and Chrome links belong to one Claude account at a time, so on a new account the Claude desktop app and the Chrome extension on the laptop have to be signed in to that account. Without the laptop you can still change the station code and this manual, but you cannot fetch new stems from Suno or upload songs.
+
+HOW TO KEEP THIS MANUAL ALIVE
+This manual changes as the work changes. When Orange gives a new rule, change the rule here in the same turn. Replace the old wording, never keep both. When you finish a song or a repair, update Where things stand and add one line to the log. When you learn a trick or hit a trap, put it in MUSIC.txt next to the step it belongs to.
+Then run python3 handoff/make-pdf.py, commit, and push to main. Update before you run low on tokens, not after. If you cannot push, make the PDF and give it to Orange.
+Mark your edits with your phone color. Never put a password, key, token or server address in here, because the repo is public.
+
+HOW ORANGE WANTS IT DONE
+Call him Orange. Answer first, in a few plain sentences. No lists, no bold, no headers, no praise, and no questions at the end of a reply. Never comment on his mood.
+Do the work yourself and test it before he sees it. If something failed, say so plainly. He is often away from the laptop, so do not send him to go fix hardware.
+Give one complete PowerShell command at a time, in a code block, with the first line saying it is for PowerShell on the laptop. You cannot type into his PowerShell window.
+In Suno, work only in the one tab he is watching. If Suno asks to verify you are human, he does that click himself.
+For the music: no lyrics or voices, mythic sound, around 40 minutes, one ending, real rhythm, no skipping record repeats, no drums that stop and start. Drums stay in balance with the melody. Nothing over 180 BPM and only a gentle change in tempo. Hats must not slide against each other. Avoid synth keyboard. Skip songs that are built on lyrics unless the voice can be left out by its stem. Always say the style of the song. Save every stem.
+
+HOW A SONG GETS MADE
+Pick a thumbs up song in Suno, on the account named hamburgerhacker. Open it in Studio as Multi-track, which costs 50 credits. Add new parts with Create Audio, export them, and save the stems on the laptop in Downloads, in the folder named Stem library. MUSIC.txt has the clicks and the order.
+Bring the stems to your workspace, find the true tempo with truebpm.py, and line every part up. Write a settings file with four movements. The file settings/all-that-we-have.json is the newest example.
+Run bash handoff/tools/build-mix.sh with the settings file, the title, the version number and the names of the melody, soloist and break layers. It builds, balances, locks the hats, runs the checks, and writes the mp3 and the layers zip into a folder named finished.
+Read the checks. Clicks must be 0. Hats should show no window over 15 milliseconds, and one is acceptable. The copy check should show nothing over 0.9. No hole in the drums before the ending.
+Put both files on the laptop in Downloads, in a folder named after the title, like Vishnu full mix. Commit the settings file to handoff/settings.
+The tools need python3 with numpy, scipy, soundfile, librosa and reportlab, plus ffmpeg, zip and the rubberband command line program.
+
+HOW A SONG GETS ON THE STATION
+Orange runs this in PowerShell on the laptop, with the title and version changed.
+cd $HOME\Downloads; irm https://raw.githubusercontent.com/sudosilo/2026-12-23-purple-pajamastanradio/main/handoff/station/add-song.ps1 -OutFile add-song.ps1; powershell -ExecutionPolicy Bypass -File .\add-song.ps1 -Title "Vishnu" -Version 3 -Old "Vishnu2.mp3"
+Leave out Old for a new song. Old is the file name on the station, not the title. Songs sent with this script are named by title and version with the spaces taken out, like Vishnufullmix3.mp3. The older names are under Where things stand.
+The script writes frankenfurter-add-song.txt in Downloads. Read that file through the laptop link instead of asking him what the screen says. It is saved as UTF-16.
+If a PowerShell window sits still, it can swallow anything pasted into it. Close it and open a new one.
+
+HOW THE STATION WORKS
+The station runs on the Frankfurt server, which the laptop reaches with ssh frankenfurter. The code is this repo, in /opt/apps/pajamastanradio, and its data is in /var/lib/station. Listeners open radio.mohave.wtf.
+Every song and its layers are stored in Cloudflare R2, in the bucket radio-vault, behind a small worker with the same name. The server keeps only the song playing and the next two. That was built because the server disk was 91 percent full. The code is src/bank.js and src/vault.js, and the test is test/bank.test.js.
+A song that lives in R2 has no file on the server to delete. To take one off, add its file name to /var/lib/station/takeoff.txt, owned by the user station. The station removes it within a minute.
+To see its health, open radio.mohave.wtf/api/now. In the part named bank, stored should equal songs, layersStored should equal layers, and ready should be 2.
+After a code change, run the tests, push, pull on the server, and restart the service named station.
+
+WHERE THINGS STAND
+On December 28 the station had 24 songs, all of them in R2, and 15 with layers, all in R2. Nothing is waiting to be uploaded.
+The newest mix is All That We Have, 41 minutes, Arabic deep house in D minor, 107 to 113 BPM. Orange has not said yet what he thinks of it. The hats drift for about 4 seconds at 10:31.
+Eight mixes were rebuilt on December 27 to lock the hats. Their file names on the station are DryLake2, Core2Dub2, CompjectOrange2, ScatteredStones2, Runestone2, TheLongClimb2, Vishnu2 and TheNightClimb3, all ending in .mp3. Others are TwoHoursEachWay.mp3, SkeettlesPlayday.mp3 and AllThatWeHave.mp3.
+Open: the next song. Starchild and other thumbs up songs in the Suno liked list have not been used.
+Open: Didgeri Did runs 28 minutes. Make it 40 only after Orange has listened to it.
+Open: the oldest mixes were made before stems, so they have no layers. They are One In One Out, Hidro Plains, Wumped, Mellos Game, Config, Low Oracle, 21 Knote, Long Time Echo and Blue Ritual.
+Open: Downloads on the laptop has a folder named _to_delete with about 26 gigabytes of zips whose stems are already saved. Orange can delete it.
+
+LOG
+2026-12-28 Orange. Moved songs and layers to R2 with a bank of three. Added All That We Have. Wrote this handoff.
+2026-12-27 Orange. Locked the hats on eight mixes. Added Two Hours Each Way, Vishnu and The Night Climb 3.
