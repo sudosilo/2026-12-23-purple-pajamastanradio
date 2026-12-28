@@ -70,9 +70,9 @@ export class Stems {
       if (!stems.length) throw bad('Every layer in there was silent');
     } catch (e) { await fs.rm(to, { recursive: true, force: true }); throw e; }
     const off = Math.round(seconds - song.seconds), old = this.have[id]; this.have[id] = { dir, seconds, stems, at: Date.now(), note: Math.abs(off) > 2 ? `These layers run ${Math.abs(off)} seconds ${off > 0 ? 'longer' : 'shorter'} than the song, so they may not line up with it` : '' }; this.save('stems.json', this.have);
-    if (old) setTimeout(() => fs.rm(join(this.dir, old.dir), { recursive: true, force: true }), 6e4).unref(); // someone may be mid song
+    if (old) this.onDrop?.(old); if (old) setTimeout(() => fs.rm(join(this.dir, old.dir), { recursive: true, force: true }), 6e4).unref(); // someone may be mid song
   }
-  async drop(id) { const h = this.have[id]; this.jobs.delete(id); if (!h) return; delete this.have[id]; this.save('stems.json', this.have); await fs.rm(join(this.dir, h.dir), { recursive: true, force: true }); }
+  async drop(id) { const h = this.have[id]; this.jobs.delete(id); if (!h) return; this.onDrop?.(h); delete this.have[id]; this.save('stems.json', this.have); await fs.rm(join(this.dir, h.dir), { recursive: true, force: true }); }
 
   /* ---------- what listeners change ---------- */
   take(r) { const k = r.id + '\n' + r.n.toLowerCase(); if (!this.log.has(k)) this.log.set(k, new Map()); this.log.get(k).set(r.w, r); if (!this.people.has(r.w)) this.people.set(r.w, this.people.size + 1); }

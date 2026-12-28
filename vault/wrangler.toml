@@ -1,0 +1,7 @@
+name = "radio-vault"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+[[r2_buckets]]
+binding = "VAULT"
+bucket_name = "radio-vault"
