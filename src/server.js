@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
-import { promises as fs, readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, createWriteStream, appendFileSync } from 'node:fs';
+import { promises as fs, readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, statSync, createWriteStream, appendFileSync } from 'node:fs';
 import { join, extname, basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Mixer, inspect, decodeVoice } from './audio.js';
@@ -14,6 +14,7 @@ import { Vibes } from './vibes.js';
 import { Stems } from './stems.js';
 import { Bars } from './bars.js';
 import { Reservoirs } from './reservoirs.js';
+import { Disposal } from './disposal.js';
 import { Bank } from './bank.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
@@ -259,6 +260,11 @@ const stems = new Stems(DATA, load, save, tag, problem), songOf = t => Object.va
 // ORANGE PHONE EDIT: three songs here, the rest in the vault
 const bank = new Bank({ dir: DATA, load, save, library: () => library, saveLibrary: () => save('library.json', library), stems, tag, problem, pick: nextSong, playing: () => [mixer.a, mixer.b, mixer.hold, ...mixer.old].map(d => d?.item).filter(i => i?.kind === 'song').map(i => i.id) });
 stems.onDrop = h => bank.forget(h.vault); if (bank.on) { every(15000, () => bank.tick()); mixer.on('start', () => bank.poke()); }
+// PURPLE EDIT: the garbage disposal, a second channel that never leaves this server
+const disposal = new Disposal(DATA, { load, save, clean: cleanName, free: disk0, keepFree: KEEP_FREE, canStrip: () => { try { return Date.now() - statSync(join(DATA, 'disposal', '.jobs', '.beat')).mtimeMs < 90000; } catch { return false; } },
+  promote: async (path, name, title) => { const e = extname(name), b = basename(name, e); for (let i = 2; existsSync(join(DATA, 'song', name)) || Object.hasOwn(library, 'song/' + name); i++) name = `${b} ${i}${e}`; await fs.rename(path, join(DATA, 'song', name)); const x = await addFile('song', name); x.title = title; save('library.json', library); } });
+async function disk0() { const s = await fs.statfs(DATA); return s.bavail * s.bsize; }
+every(Number(process.env.DISPOSAL_SCAN || 20000), () => disposal.scan().catch(e => problem('Garbage disposal: ' + e.message))); disposal.scan().catch(() => {});
 let before = null; mixer.on('start', it => { if (it.kind === 'song') { before = onSong; onSong = { id: it.id, t: Date.now() }; } else heldAt = Date.now(); });
 let onSong = null, heldAt = 0;
 const spots = new Spots(DATA, load, save, views, [{ id: 'bluebelt01', kind: 'sponsor', on: true, name: 'Blue Belt, our own game', title: 'Blue Belt', text: 'A clumsy ninja who trips a lot and never dies.', button: 'Play it', link: 'https://mohave.wtf/ninja', code: '', size: '300x250', pic: 0, rate: 0, max: 0 }]);
@@ -347,7 +353,7 @@ async function upload(req, res, kind, raw) {
   } catch (err) { await fs.rm(tmp, { force: true }); if (!res.headersSent && !res.destroyed) json(res, 400, { error: /ffprobe|ffmpeg/.test(err.message) ? 'That file would not open as sound' : err.message }); }
 }
 
-const PAGES = { '/': 'index.html', '/desk': 'public/desk.html', '/ads': 'public/ads.html', '/admin': 'public/admin.html' };
+const PAGES = { '/': 'index.html', '/desk': 'public/desk.html', '/ads': 'public/ads.html', '/admin': 'public/admin.html', '/disposal': 'public/disposal.html' };
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'), p = u.pathname;
@@ -388,6 +394,9 @@ const server = http.createServer(async (req, res) => {
       if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(res); const t0 = Date.now(); let counted = false;
       const bye = () => { if (!counted) { counted = true; views.listen((Date.now() - t0) / 1000); } const s = lines.get(id); if (s) { s.delete(res); if (!s.size) lines.delete(id); } }; res.on('close', bye); res.on('error', bye); return;
     }
+    if (p === '/api/disposal/next') return json(res, 200, { ...disposal.pick((u.searchParams.get('not') || '').split(',').slice(0, 300)), owner: signedIn(req), strip: disposal.canStrip() });
+    if (p === '/api/disposal/file') return await disposal.file(req, res, u.searchParams.get('k'));
+    if (p === '/api/disposal/vote' && req.method === 'POST') { if (req.headers['x-station'] !== '1') return json(res, 403, { error: 'Blocked' }); let b = ''; for await (const c of req) { b += c; if (b.length > 500) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {} return json(res, 200, disposal.vote(h.who, h.k, h.v, h.at)); }
     if (p === '/api/reservoir' && req.method === 'POST') { let b = ''; for await (const c of req) { b += c; if (b.length > 400000) return req.destroy(); } let v = {}; try { v = JSON.parse(b) || {}; } catch {} const { code, ...a } = pools.hear(v, req.headers['x-reservoir'], ipOf(req)); return json(res, code, a); }
     if (p === '/api/bars') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, bars.since(parseInt(u.searchParams.get('after')))); }
     if (p === '/api/now') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, pub()); }
@@ -429,6 +438,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': f.length }); return res.end(f);
     }
     if (req.method === 'PUT' && p === '/api/upload') return await upload(req, res, u.searchParams.get('kind'), u.searchParams.get('name') || '');
+    if (req.method === 'GET' && p === '/api/disposal') return json(res, 200, await disposal.report());
+    if (req.method === 'PUT' && p === '/api/disposal') return json(res, 200, await disposal.take(req, u.searchParams.get('name') || ''));
     if (req.method === 'PUT' && p === '/api/stems') return await stemFile(req, res, u.searchParams);
     if (req.method !== 'POST') return json(res, 405, {});
     const b = await body(req, p === '/api/spots' ? 900000 : 100000);
@@ -442,6 +453,7 @@ const server = http.createServer(async (req, res) => {
       const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x || x.kind !== 'song') return json(res, 404, { error: 'That song is gone' });
       if (b.settle) stems.settle(x.id, b.settle); else if (b.remove) await stems.drop(x.id); else stems.start(x.id, { title: x.title, seconds: x.seconds }, b.batch); return json(res, 200, { ok: true });
     }
+    if (p === '/api/disposal') { if (b.empty) return json(res, 200, await disposal.empty()); for (const k of (Array.isArray(b.k) ? b.k : [b.k]).slice(0, 2000)) await disposal.decide(k, b.do); return json(res, 200, { ok: true }); }
     if (p === '/api/servers') { pools.set(String(b.host), !!b.allow); if (!b.allow) pipes.get(String(b.host))?.destroy(); return json(res, 200, { ok: true }); }
     if (p === '/api/skip') { mixer.skip(); return json(res, 200, { ok: true }); }
     if (p === '/api/talk') { const e = await talkNow(); return json(res, e ? 409 : 200, e ? { error: e } : { ok: true }); }

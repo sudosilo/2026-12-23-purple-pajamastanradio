@@ -1,5 +1,5 @@
 Music and radio handoff
-Last changed 2026-12-28 by Orange Claude.
+Last changed 2026-12-30 by Purple Claude.
 
 What this is. This is the working manual for the long mixes and the radio station. Any Claude can pick up the work from it. The files live in the GitHub repo sudosilo/2026-12-23-purple-pajamastanradio, in the folder named handoff. The repo is always newer than any PDF, so read the repo first if you can reach it.
 
@@ -42,6 +42,10 @@ A song that lives in R2 has no file on the server to delete. To take one off, ad
 To see its health, open radio.mohave.wtf/api/now. In the part named bank, stored should equal songs, layersStored should equal layers, and ready should be 2.
 After a code change, run the tests, push, pull on the server, and restart the service named station.
 
+THE GARBAGE DISPOSAL AND THE SECOND SERVER
+The garbage disposal is a second channel at the address /disposal on the station. It holds unsorted songs in /var/lib/station/disposal, on the server disk and not in R2. A downvote moves a song to the Trash pile and deletes nothing. The owner sorts the piles in the admin panel, under Garbage disposal, and can delete, strip the vocals, or put a song on the radio. The code is src/disposal.js and public/disposal.html. The service named stripper takes vocals off with Demucs, one song at a time, from src/stripper.js. This channel stays on Frankenfurter. The second server only ever gets the main stream.
+The second server is an Oracle free server that repeats the station. Its code is the folder reservoir, and it is allowed in from the admin panel, under Servers.
+
 WHERE THINGS STAND
 On December 28 the station had 24 songs, all of them in R2, and 15 with layers, all in R2. Nothing is waiting to be uploaded.
 The newest mix is All That We Have, 41 minutes, Arabic deep house in D minor, 107 to 113 BPM. Orange has not said yet what he thinks of it. The hats drift for about 4 seconds at 10:31.
@@ -54,3 +58,4 @@ Open: Downloads on the laptop has a folder named _to_delete with about 26 gigaby
 LOG
 2026-12-28 Orange. Moved songs and layers to R2 with a bank of three. Added All That We Have. Wrote this handoff.
 2026-12-27 Orange. Locked the hats on eight mixes. Added Two Hours Each Way, Vishnu and The Night Climb 3.
+2026-12-30 Purple. Built the garbage disposal channel, the vocal stripper and the code for a second server.

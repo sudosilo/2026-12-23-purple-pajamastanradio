@@ -47,6 +47,36 @@ if ! grep -qE '"voiceKey": "[^"]' "$DATA/settings.json" 2>/dev/null; then
   if [ -n "$K" ]; then (umask 077; printf %s "$K" > "$DATA/voicekey.txt"); chown station:station "$DATA/voicekey.txt"; echo "ElevenLabs key: found on this server and given to the station"; else echo "ElevenLabs key: none found on this server"; fi
 else echo "ElevenLabs key: the station already has one"; fi
 systemctl daemon-reload; systemctl enable -q station; systemctl restart station
+# PURPLE EDIT: the vocal stripper for the garbage disposal, if Demucs is on this server. It gets the leftover power only, and gives up its memory before the station would.
+SP=/opt/smash-bender/venv/bin/python
+if [ -x "$SP" ] && runuser -u station -- "$SP" -c 'import demucs' >/dev/null 2>&1; then
+  mkdir -p "$DATA/torch/hub/checkpoints"; M="$(find /root/.cache /opt /home /var/lib -name '955717e8*.th' -not -path "$DATA/*" 2>/dev/null | head -1 || true)"; [ -z "$M" ] || cp -n "$M" "$DATA/torch/hub/checkpoints/" || true; chown -R station:station "$DATA/torch"
+  cat > /etc/systemd/system/stripper.service <<U
+[Unit]
+Description=Station vocal stripper
+[Service]
+User=station
+Environment=STATION_DATA=$DATA
+Environment=TORCH_HOME=$DATA/torch
+Environment=DEMUCS_PY=$SP
+ExecStart=$(command -v node) $APP/src/stripper.js
+Restart=always
+RestartSec=20
+Nice=19
+CPUWeight=10
+IOSchedulingClass=idle
+MemoryMax=2600M
+OOMScoreAdjust=900
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=$DATA
+[Install]
+WantedBy=multi-user.target
+U
+  systemctl daemon-reload; systemctl enable -q stripper; NEW="$(sha256sum "$APP/src/stripper.js" /etc/systemd/system/stripper.service | sha256sum)"; if [ "$NEW" != "$(cat "$DATA/.stripper" 2>/dev/null)" ] || ! systemctl is-active -q stripper; then systemctl restart stripper; echo "$NEW" > "$DATA/.stripper"; fi; echo "Vocal stripper: running"
+else echo "Vocal stripper: Demucs is not usable here, so the strip button stays hidden"; fi
 IP="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"; SITE="station.${IP//./-}.sslip.io"
 if ! grep -qF "$SITE" "$CADDY"; then
   cp "$CADDY" "$CADDY.before-station"
