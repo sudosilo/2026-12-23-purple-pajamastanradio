@@ -35,6 +35,9 @@ for x in json.load(sys.stdin): print(x)'); [ ${#ADS[@]} -gt 0 ] || stop "Oracle 
 fi
 echo "Server found. Waiting for it to wake up"; for i in $(seq 60); do ST="$(o compute instance get --instance-id "$ID" --query 'data."lifecycle-state"' --raw-output 2>/dev/null)"; [ "$ST" = RUNNING ] && break; sleep 5; done; [ "$ST" = RUNNING ] || stop "the server is $ST. Run this again in a few minutes"
 IP=""; for i in $(seq 24); do IP="$(o compute instance list-vnics --instance-id "$ID" --query 'data[0]."public-ip"' --raw-output 2>/dev/null)"; ok "$IP" && break; sleep 5; done; ok "$IP" || stop "the server has no public address yet. Run this again"
-H="radio.${IP//./-}.sslip.io"; echo "Address: $H"; echo "It is installing itself. This takes up to ten minutes"
-for i in $(seq 80); do A="$(curl -fsS -m 8 "https://$H/health" 2>/dev/null)"; [[ "$A" == *'"ok":true'* ]] && { echo; echo "RESERVOIR IS UP: $H"; echo "Now open the station admin page, tap Servers, and tap Allow next to that address"; exit 0; }; printf .; sleep 10; done
+H="radio.${IP//./-}.sslip.io"; NEXT="Now open the station admin page, tap Servers, and tap Allow next to that address"
+# Oracle keeps new Cloud Shells off the public internet, so it may not be able to look. The server itself can.
+curl -fsS -m 6 -o /dev/null https://github.com 2>/dev/null || { echo; echo "RESERVOIR IS BEING BUILT: $H"; echo "It installs itself in about ten minutes. $NEXT"; exit 0; }
+echo "Address: $H"; echo "It is installing itself. This takes up to ten minutes"
+for ((i=0;i<80;i++)); do A="$(curl -fsS -m 8 "https://$H/health" 2>/dev/null)"; [[ "$A" == *'"ok":true'* ]] && { echo; echo "RESERVOIR IS UP: $H"; echo "$NEXT"; exit 0; }; printf .; sleep 10; done
 stop "the server is on but not answering yet. Run this same command again in ten minutes, it picks up where it left off"
