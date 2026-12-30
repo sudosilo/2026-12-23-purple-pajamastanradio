@@ -13,6 +13,7 @@ import { Maker } from './maker.js';
 import { Vibes } from './vibes.js';
 import { Stems } from './stems.js';
 import { Bars } from './bars.js';
+import { Reservoirs } from './reservoirs.js';
 import { Bank } from './bank.js';
 import { clean, status, local, choose, report, audience, SHELF } from './schedule.js';
 
@@ -143,7 +144,7 @@ const mixer = new Mixer(brain);
 
 /* ---------- listeners ---------- */
 const lines = new Map(); // id -> Set of open connections
-const crowd = () => lines.size;
+let pools = null; const crowd = () => lines.size + (pools?.count(lines) || 0), hearing = id => lines.has(id) || pools.has(id); // PURPLE EDIT: listeners on the second server count too
 const counts = {}; // other sites: name -> {count, at}
 const liveSites = () => [{ name: settings.siteName, count: crowd() }, ...settings.sites.filter(s => counts[s.id] && Date.now() - counts[s.id].at < 150000).map(s => ({ name: s.name, count: counts[s.id].count }))];
 const total = () => liveSites().reduce((n, s) => n + s.count, 0);
@@ -228,12 +229,13 @@ function adState() {
 }
 
 /* ---------- sending sound out ---------- */
-let enc, recent = [], recentSize = 0;
+let enc, recent = [], recentSize = 0; const pipes = new Map(); // second servers, each taking one copy
 function openEncoder() {
   enc = spawn('ffmpeg', ['-v', 'error', '-f', 's16le', '-ac', '2', '-ar', '44100', '-i', 'pipe:0', '-c:a', 'libmp3lame', '-b:a', '192k', '-reservoir', '0', '-write_xing', '0', '-id3v2_version', '0', '-flush_packets', '1', '-f', 'mp3', 'pipe:1'], { stdio: ['pipe', 'pipe', 'inherit'] });
   enc.stdin.on('error', () => {});
   enc.stdout.on('data', d => {
     recent.push(d); recentSize += d.length; while (recentSize - recent[0].length > 96000) recentSize -= recent.shift().length; // 4 s head start for new listeners
+    for (const res of pipes.values()) { if (res.writableLength > 1200000) res.destroy(); else res.write(d); }
     for (const set of lines.values()) for (const res of set) { if (res.writableLength > 1200000) res.destroy(); else res.write(d); }
   });
   let over = false; const again = () => { if (over || closing) return; over = true; problem('Encoder restarted'); setTimeout(openEncoder, 500); };
@@ -251,6 +253,7 @@ const bars = new Bars(); mixer.on('block', b => { bars.add(b); if (!enc.stdin.de
 const PLATFORM = process.env.PLATFORM_URL || 'https://adserver-production-8746bd10.up.railway.app'; // your ad platform
 const SUPA = process.env.SUPA_URL || 'https://zasyjjoypkpvyqdueums.supabase.co', SUPA_PUBLIC = 'sb_publishable_iFsIWHo1XN6bO6S5z5vJEg_k6IRq94z'; // the public half, made to be seen
 const views = new Views(load, save, () => settings.timezone), maker = new Maker(DATA);
+pools = new Reservoirs(load, save, { views, test: !!process.env.TEST_RESERVOIR });
 const vibes = new Vibes(DATA), tag = id => createHash('sha256').update(id).digest('base64url').slice(0, 12);
 const stems = new Stems(DATA, load, save, tag, problem), songOf = t => Object.values(library).find(x => x.kind === 'song' && stems.has(x.id) && tag(x.id) === t);
 // ORANGE PHONE EDIT: three songs here, the rest in the vault
@@ -268,7 +271,7 @@ function adminState() {
   return { ...pub(), order: settings.order, now: mixer.current?.id || '', coming: comingUp(8), listeners: total(), sites: liveSites(), days: views.report(30), history: history.map(h => [h.t, h.n]),
     songs: songs.map(id => { const x = library[id]; return { id, title: x.title, name: x.name, size: x.size, bad: !!x.bad, added: x.added || 0, seconds: x.seconds, on: x.on && !x.bad, stems: stems.state(id), plays: x.plays, avg: x.plays ? Math.round(x.crowd / x.plays * 10) / 10 : 0 }; }),
     ads: Object.values(library).filter(x => x.kind === 'promo').sort((a, b) => a.added - b.added).map(x => ({ id: x.id, title: x.title, seconds: x.seconds, on: x.on, script: adText(x), made: x.made || {}, link: x.link || '', status: status(x, Date.now(), settings.timezone), numbers: { plays: done[x.id]?.plays || 0, heard: Math.round(done[x.id]?.heard || 0) } })),
-    vibes: vibes.report(id => library[id]), fixes: stems.fixes(id => library[id]), spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
+    vibes: vibes.report(id => library[id]), fixes: stems.fixes(id => library[id]), servers: { here: lines.size, more: pools.list() }, spots: spots.report(), voiceReady: !!settings.voiceKey, adVoice: settings.adVoice || settings.voiceId, promoEvery: settings.promoEvery, promoMinutes: settings.promoMinutes, spent: spent.day === new Date().toISOString().slice(0, 10) ? spent.chars : 0, limit: settings.dailyCharacters };
 }
 let cooking = false;
 async function makeAd(b) {
@@ -299,7 +302,7 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const signedIn = req => { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; return !!t && (sessions.get(sha(t)) || 0) > Date.now(); };
 const json = (res, code, v) => { const b = JSON.stringify(v); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
 const body = async (req, most = 100000) => { let s = ''; for await (const c of req) { s += c; if (s.length > most) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
-const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', ...(it?.kind === 'song' && bank.layersReady(it.id) ? { stems: true, at: Math.round(mixer.position * 100) / 100 } : {}), listeners: total(), talking: !!mixer.voice, ...(bank.on ? { bank: bank.report() } : {}) }; };
+const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', ...(it?.kind === 'song' && bank.layersReady(it.id) ? { stems: true, at: Math.round(mixer.position * 100) / 100 } : {}), listeners: total(), servers: pools.open(), talking: !!mixer.voice, ...(bank.on ? { bank: bank.report() } : {}) }; };
 const hide = () => { const s = structuredClone(settings); for (const k of SECRETS) s[k] = !!s[k]; for (const x of s.sites) for (const k of SITE_SECRETS) x[k] = !!x[k]; return s; };
 const disk = async () => { const s = await fs.statfs(DATA); return s.bavail * s.bsize; };
 
@@ -355,7 +358,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/vibe' && req.method === 'POST') {
       res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 500) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {}
       const v = Number(h.v), who = String(h.who || ''); if (!Number.isFinite(v) || v < 0 || v > 100 || !/^[\w-]{12,60}$/.test(who)) return json(res, 400, { error: 'That slide did not read right' });
-      if (!lines.has(String(h.l))) return json(res, 409, { error: 'Tune in first' }); // only someone hearing it can vibe it
+      if (!hearing(String(h.l))) return json(res, 409, { error: 'Tune in first' }); // only someone hearing it can vibe it
       const now = mixer.current?.kind === 'song' && tag(mixer.current.id) === h.track ? { id: mixer.current.id, at: mixer.position } : before && Date.now() - onSong.t < 20000 && tag(before.id) === h.track ? { id: before.id, at: library[before.id]?.seconds || 0 } : onSong && Date.now() - heldAt < 20000 && tag(onSong.id) === h.track ? { id: onSong.id, at: 0 } : null;
       if (!now) return json(res, 409, { error: 'That track is over' }); return vibes.add(who, now.id, Math.round(v), now.at) ? json(res, 200, { ok: true }) : json(res, 429, { error: 'Easy on the slider' });
     }
@@ -366,7 +369,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/mix' && req.method === 'POST') {
       res.setHeader('access-control-allow-origin', '*'); let b = ''; for await (const c of req) { b += c; if (b.length > 600) return req.destroy(); } let h = {}; try { h = JSON.parse(b) || {}; } catch {}
-      if (!/^[\w-]{12,60}$/.test(String(h.who || ''))) return json(res, 400, { error: 'That change did not read right' }); if (!lines.has(String(h.l))) return json(res, 409, { error: 'Tune in first' }); const x = songOf(String(h.track || '')); if (!x) return json(res, 409, { error: 'That track is over' });
+      if (!/^[\w-]{12,60}$/.test(String(h.who || ''))) return json(res, 400, { error: 'That change did not read right' }); if (!hearing(String(h.l))) return json(res, 409, { error: 'Tune in first' }); const x = songOf(String(h.track || '')); if (!x) return json(res, 409, { error: 'That track is over' });
       stems.add(String(h.who), x.id, h.k, h.set); return json(res, 200, { ok: true });
     }
     if (p === '/stems.js' || p === '/pitch.js') { res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(await fs.readFile(join(ROOT, p.slice(1)))); }
@@ -375,18 +378,21 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/door') return json(res, 200, { url: SUPA, key: SUPA_PUBLIC, old: !auth.supabase });
     if (p === '/stream') {
       if (!['GET', 'HEAD'].includes(req.method)) return json(res, 405, {});
-      res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'x-accel-buffering': 'no', connection: 'close' });
+      const pool = u.searchParams.get('reservoir'); if (pool !== null && !pools.lets(pool, req.headers['x-reservoir'])) return json(res, 403, { error: 'Not allowed yet' });
+      res.writeHead(200, { 'content-type': 'audio/mpeg', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'x-accel-buffering': 'no', connection: 'close', ...(pool ? { 'x-boot': pools.boot, 'x-head': recentSize } : {}) });
       if (req.method === 'HEAD') return res.end();
-      if (crowd() >= 2000) return res.end();
+      if (pool) { pipes.get(pool)?.destroy(); pipes.set(pool, res); res.on('close', () => { if (pipes.get(pool) === res) pipes.delete(pool); }); res.on('error', () => {}); req.socket.setNoDelay(true); for (const c of recent) res.write(c); return; }
+      if (lines.size >= 2000) return res.end();
       const id = /^[\w-]{8,40}$/.test(u.searchParams.get('l') || '') ? u.searchParams.get('l') : randomBytes(8).toString('hex');
       req.socket.setNoDelay(true); for (const c of recent) res.write(c);
       if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(res); const t0 = Date.now(); let counted = false;
       const bye = () => { if (!counted) { counted = true; views.listen((Date.now() - t0) / 1000); } const s = lines.get(id); if (s) { s.delete(res); if (!s.size) lines.delete(id); } }; res.on('close', bye); res.on('error', bye); return;
     }
+    if (p === '/api/reservoir' && req.method === 'POST') { let b = ''; for await (const c of req) { b += c; if (b.length > 400000) return req.destroy(); } let v = {}; try { v = JSON.parse(b) || {}; } catch {} const { code, ...a } = pools.hear(v, req.headers['x-reservoir'], ipOf(req)); return json(res, code, a); }
     if (p === '/api/bars') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, bars.since(parseInt(u.searchParams.get('after')))); }
     if (p === '/api/now') { res.setHeader('access-control-allow-origin', '*'); return json(res, 200, pub()); }
     if (PAGES[p] && req.method === 'GET') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' " + PLATFORM + ' ' + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-frame-options': 'SAMEORIGIN', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' " + pools.hosts().join(' ') + "; connect-src 'self' " + PLATFORM + ' ' + SUPA + "; frame-src " + (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://spot.' + String(req.headers.host || '').replace(/^station\./, '').replace(/[^\w.:-]/g, '') });
       return res.end(await fs.readFile(join(ROOT, PAGES[p])));
     }
     if (!p.startsWith('/api/')) return json(res, 404, { error: 'Nothing here' });
@@ -436,6 +442,7 @@ const server = http.createServer(async (req, res) => {
       const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x || x.kind !== 'song') return json(res, 404, { error: 'That song is gone' });
       if (b.settle) stems.settle(x.id, b.settle); else if (b.remove) await stems.drop(x.id); else stems.start(x.id, { title: x.title, seconds: x.seconds }, b.batch); return json(res, 200, { ok: true });
     }
+    if (p === '/api/servers') { pools.set(String(b.host), !!b.allow); if (!b.allow) pipes.get(String(b.host))?.destroy(); return json(res, 200, { ok: true }); }
     if (p === '/api/skip') { mixer.skip(); return json(res, 200, { ok: true }); }
     if (p === '/api/talk') { const e = await talkNow(); return json(res, e ? 409 : 200, e ? { error: e } : { ok: true }); }
     if (p === '/api/settings') { applySettings(b); return json(res, 200, hide()); }

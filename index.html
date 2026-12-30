@@ -41,17 +41,20 @@ const $=i=>document.getElementById(i),au=new Audio();au.preload='none';
 let want=false,tries=0,timer,lastTime=0,stuck=0;
 let id=Array.from(crypto.getRandomValues(new Uint8Array(9)),b=>b.toString(16).padStart(2,'0')).join('');
 const icon=p=>{$('ico').setAttribute('d',p?'M6 5h4v14H6zM14 5h4v14h-4z':'M7 4l14 8-14 8z');$('play').setAttribute('aria-label',p?'Stop':'Play')};
-function tune(){clearTimeout(timer);stuck=0;au.src=HOME+'stream?l='+id+'&t='+Date.now();$('msg').textContent='Tuning in';au.play().catch(e=>{if(want&&e.name==='NotAllowedError')off('Tap again to start')})}
+/* PURPLE EDIT: two servers, one station. The free one takes the crowd, and a lost signal tries the other. It remembers the free one, so it can still be found when the station is down. */
+let pools=[],turn=0;try{pools=JSON.parse(localStorage.getItem('radio-pools')||'[]').filter(p=>/^https:\/\/radio\.[\d-]+\.sslip\.io\/$/.test(p)).slice(0,5)}catch{}
+const from=()=>{const a=[...pools,HOME];return a[turn%a.length]};
+function tune(){clearTimeout(timer);stuck=0;au.src=from()+'stream?l='+id+'&t='+Date.now();$('msg').textContent='Tuning in';au.play().catch(e=>{if(want&&e.name==='NotAllowedError')off('Tap again to start')})}
 function off(m){want=false;clearTimeout(timer);au.pause();au.removeAttribute('src');au.load();icon(false);$('msg').textContent=m||'Tap to tune in';$('vs').disabled=true;unmix(0);armed='';mixb()}
-function retry(){if(!want)return;clearTimeout(timer);$('msg').textContent='Lost the signal. Tuning back in';timer=setTimeout(tune,Math.min(15000,1000*2**tries++))}
-$('play').onclick=()=>{if(want)off();else{want=true;tries=0;icon(true);tune()}};
+function retry(){if(!want)return;clearTimeout(timer);turn++;$('msg').textContent='Lost the signal. Tuning back in';timer=setTimeout(tune,Math.min(15000,1000*2**tries++))}
+$('play').onclick=()=>{if(want)off();else{want=true;tries=0;turn=0;icon(true);tune()}};
 au.onplaying=()=>{tries=0;$('msg').textContent='You are listening live';now();feed()};au.onended=au.onerror=()=>retry();
 au.onpause=()=>{if(want&&!au.ended&&!au.error)off()};
 $('vol').oninput=e=>{if(!mixing)au.volume=e.target.value;lay?.volume(+e.target.value)};
-setInterval(()=>{if(!want)return;if(au.currentTime===lastTime){if(++stuck>5){stuck=0;retry()}}else stuck=0;lastTime=au.currentTime},2000);
+setInterval(()=>{if(!want)return;if(au.currentTime===lastTime){if(++stuck>(pools.length?2:5)){stuck=0;retry()}}else stuck=0;lastTime=au.currentTime},2000);
 if('mediaSession'in navigator){try{navigator.mediaSession.setActionHandler('play',()=>{if(!want)$('play').click()});navigator.mediaSession.setActionHandler('pause',()=>off());navigator.mediaSession.setActionHandler('stop',()=>off())}catch{}}
-async function now(){try{const t0=performance.now(),n=await(await fetch(HOME+'api/now')).json();spotAt(n,(t0+performance.now())/2);$('name').textContent=document.title=n.station;$('title').textContent=n.title||'Nothing on yet';$('lab').textContent=n.talking?'The DJ is talking over':'Now playing';$('crowd').textContent=n.listeners+' listening';vibe(n);
-if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n.title||n.station,artist:n.station})}catch{$('title').textContent='Station is out of reach'}}
+async function now(){try{const t0=performance.now(),n=await(await fetch(HOME+'api/now')).json();spotAt(n,(t0+performance.now())/2);if(n.servers&&n.servers.join()!==pools.join()){pools=n.servers;try{if(pools.length)localStorage.setItem('radio-pools',JSON.stringify(pools))}catch{}}$('name').textContent=document.title=n.station;$('title').textContent=n.title||'Nothing on yet';$('lab').textContent=n.talking?'The DJ is talking over':'Now playing';$('crowd').textContent=n.listeners+' listening';vibe(n);
+if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:n.title||n.station,artist:n.station})}catch{$('title').textContent=want&&!au.paused&&pools.length?'Playing from the tape':'Station is out of reach'}}
 now();setInterval(now,5000);
 /* PURPLE EDIT: a plain clock with seconds, and bars under it. Live, the bars are the whole station. While mixing, every layer gets its own group, read straight off that layer after your changes, and the bars you changed turn color. */
 const c=$('viz'),x=c.getContext('2d'),EDIT={level:'#c65d00',pitch:'#0b7a4b',tone:'#1b5fbf'},PLAIN='#9a80d8';let air=null,hts=new Float32Array(400);
