@@ -26,6 +26,7 @@ Bring the stems to your workspace, find the true tempo with truebpm.py, and line
 Run bash handoff/tools/build-mix.sh with the settings file, the title, the version number and the names of the melody, soloist and break layers. It builds, balances, locks the hats, runs the checks, and writes the mp3 and the layers zip into a folder named finished.
 Read the checks. Clicks must be 0. Hats should show no window over 15 milliseconds, and one is acceptable. The copy check should show nothing over 0.9. No hole in the drums before the ending.
 Put both files on the laptop in Downloads, in a folder named after the title, like Vishnu full mix. Commit the settings file to handoff/settings.
+BLUE PHONE EDIT: then make the tempo map, so Stompbox Lab and Dust Devil can play along with the song. Run python3 handoff/tools/grid.py with the settings file, the file name the song has on the station, the length of the layers in seconds and the folder named grids, and commit the new file in grids. The tool stops if the settings and the layers are not the same length. If a new version changes the file name, make a new map. A song with no map still plays, but a room that follows the station runs free under it.
 The tools need python3 with numpy, scipy, soundfile, librosa and reportlab, plus ffmpeg, zip and the rubberband command line program.
 
 HOW A SONG GETS ON THE STATION
@@ -56,6 +57,7 @@ Open: the oldest mixes were made before stems, so they have no layers. They are 
 Open: Downloads on the laptop has a folder named _to_delete with about 26 gigabytes of zips whose stems are already saved. Orange can delete it.
 
 LOG
+2026-12-30 Blue. Added tempo maps for all 15 songs with layers, in the folder grids, and the tool grid.py that makes them.
 2026-12-28 Orange. Moved songs and layers to R2 with a bank of three. Added All That We Have. Wrote this handoff.
 2026-12-27 Orange. Locked the hats on eight mixes. Added Two Hours Each Way, Vishnu and The Night Climb 3.
 2026-12-30 Purple. Built the garbage disposal channel, the vocal stripper and the code for a second server.

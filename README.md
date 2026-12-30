@@ -8,6 +8,6 @@ Live at sudosilo.github.io/2026-12-23-purple-pajamastanradio/
 
 This app is checked every morning by Control Troll.
 
-Latest change. 2026-12-28, v2026.12.28. Songs and their layers moved to cloud storage. The server now keeps the song that is playing and the next two ready.
+Latest change. 2026-12-30, v2026.12.30. Added tempo maps. Every song with layers now has a map of where each bar begins, so Stompbox Lab and Dust Devil can play in time with the station.
 
 See CHANGELOG.md for the full history.

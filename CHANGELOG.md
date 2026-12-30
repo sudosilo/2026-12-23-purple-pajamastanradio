@@ -1,5 +1,7 @@
 Pajamastan Radio changelog
 
+2026-12-30, v2026.12.30. Added tempo maps. Every song with layers now has a map of where each bar begins, so Stompbox Lab and Dust Devil can play in time with the station.
+
 2026-12-28, v2026.12.28. Songs and their layers moved to cloud storage. The server now keeps the song that is playing and the next two ready.
 
 2026-12-27, v2026.12.27. Added a clock with seconds, a visualizer with a group for each layer, and a small listener count.
