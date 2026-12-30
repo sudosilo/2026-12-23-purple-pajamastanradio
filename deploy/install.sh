@@ -48,9 +48,17 @@ if ! grep -qE '"voiceKey": "[^"]' "$DATA/settings.json" 2>/dev/null; then
 else echo "ElevenLabs key: the station already has one"; fi
 systemctl daemon-reload; systemctl enable -q station; systemctl restart station
 # PURPLE EDIT: the vocal stripper for the garbage disposal, if Demucs is on this server. It gets the leftover power only, and gives up its memory before the station would.
-SP=/opt/smash-bender/venv/bin/python
-if [ -x "$SP" ] && runuser -u station -- "$SP" -c 'import demucs' >/dev/null 2>&1; then
+VENV=/opt/smash-bender/venv; SP=/opt/stripper/python/bin/python3; WHY=""
+# Smash Bender's Python lives inside root's private folder, so the station gets its own readable copy of the program. The big parts stay shared.
+if [ -x "$VENV/bin/python" ]; then
+  REAL="$(dirname "$(dirname "$(readlink -f "$VENV/bin/python")")")"; LIB="$(ls -d "$VENV"/lib/python3*/site-packages 2>/dev/null | head -1)"
+  if [ "$REAL" = /usr ]; then SP="$VENV/bin/python"; elif [ "$(cat /opt/stripper/from 2>/dev/null)" != "$REAL" ]; then rm -rf /opt/stripper; mkdir -p /opt/stripper; cp -a "$REAL" /opt/stripper/python; chown -R root:root /opt/stripper; chmod -R a+rX /opt/stripper; echo "$REAL" > /opt/stripper/from; fi
   mkdir -p "$DATA/torch/hub/checkpoints"; M="$(find /root/.cache /opt /home /var/lib -name '955717e8*.th' -not -path "$DATA/*" 2>/dev/null | head -1 || true)"; [ -z "$M" ] || cp -n "$M" "$DATA/torch/hub/checkpoints/" || true; chown -R station:station "$DATA/torch"
+  # One real three second song goes through it before the button is offered
+  if [ ! -f "$DATA/.stripper-tested" ]; then T="$(mktemp -d)"; ffmpeg -nostdin -v error -y -f lavfi -i "sine=f=330:d=3" -ac 2 -ar 44100 "$T/in.wav"; chown -R station:station "$T"
+    if timeout 600 nice -n 19 runuser -u station -- env HOME="$DATA" PYTHONPATH="$LIB" TORCH_HOME="$DATA/torch" "$SP" -m demucs --two-stems vocals -n htdemucs --segment 7 -j 1 -o "$T" "$T/in.wav" > "$T/log" 2>&1 && [ -s "$T/htdemucs/in/no_vocals.wav" ]; then touch "$DATA/.stripper-tested"; else WHY="$(grep -v '^ *$' "$T/log" | tail -2 | cut -c1-300 || true)"; fi; fi
+fi
+if [ -f "$DATA/.stripper-tested" ]; then
   cat > /etc/systemd/system/stripper.service <<U
 [Unit]
 Description=Station vocal stripper
@@ -59,6 +67,7 @@ User=station
 Environment=STATION_DATA=$DATA
 Environment=TORCH_HOME=$DATA/torch
 Environment=DEMUCS_PY=$SP
+Environment=PYTHONPATH=$LIB
 ExecStart=$(command -v node) $APP/src/stripper.js
 Restart=always
 RestartSec=20
@@ -75,8 +84,8 @@ ReadWritePaths=$DATA
 [Install]
 WantedBy=multi-user.target
 U
-  systemctl daemon-reload; systemctl enable -q stripper; NEW="$(sha256sum "$APP/src/stripper.js" /etc/systemd/system/stripper.service | sha256sum)"; if [ "$NEW" != "$(cat "$DATA/.stripper" 2>/dev/null)" ] || ! systemctl is-active -q stripper; then systemctl restart stripper; echo "$NEW" > "$DATA/.stripper"; fi; echo "Vocal stripper: running"
-else echo "Vocal stripper: Demucs is not usable here, so the strip button stays hidden"; fi
+  systemctl daemon-reload; systemctl enable -q stripper; NEW="$(sha256sum "$APP/src/stripper.js" /etc/systemd/system/stripper.service | sha256sum)"; if [ "$NEW" != "$(cat "$DATA/.stripper" 2>/dev/null)" ] || ! systemctl is-active -q stripper; then systemctl restart stripper; echo "$NEW" > "$DATA/.stripper"; fi; echo "Vocal stripper: tested and running"
+else echo "Vocal stripper: OFF. ${WHY:-Demucs is not on this server}"; fi
 IP="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"; SITE="station.${IP//./-}.sslip.io"
 if ! grep -qF "$SITE" "$CADDY"; then
   cp "$CADDY" "$CADDY.before-station"
