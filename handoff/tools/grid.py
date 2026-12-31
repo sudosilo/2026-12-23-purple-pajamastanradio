@@ -1,8 +1,10 @@
 """Writes the tempo map of a finished mix, so Stompbox Lab and Dust Devil can play in time with it on the air. BLUE PHONE EDIT
-python3 grid.py settings.json "FileNameOnTheStation.mp3" seconds_of_the_layers grids_folder
+python3 grid.py settings.json "FileNameOnTheStation.mp3" seconds_of_the_layers grids_folder [ms_of_the_first_beat]
 The settings are the ones build-mix.sh or stemmix.py used, so the bars come from the same sums that built the mix.
 A map is {bars, seg:[[bar, ms, bpm], ...]}. Each entry says where a bar begins in the song and the tempo from there on."""
 import json,sys,os,hashlib,base64
+# stemmix.py puts the first beat 12 ms in. Didgeri Did measured at 0, so listen to the drums layer and give a sixth word, in ms, when a song differs.
+FIRST=float(sys.argv[5])/1000 if len(sys.argv)>5 else .012
 def size(v):return len(v.get('intro',[]))+v.get('cycles',1)*sum(n for _,n in (v.get('story') or (('deep',8),('answer',8),('myth',6),('climb',4),('peak',10))))+len(v.get('outro',[]))
 def steady(bpm,sections,first):return [first+i*60/bpm for i in range(sections*32+1)]
 def climb(J,end):
@@ -15,7 +17,7 @@ def climb(J,end):
     return t
 def beats_of(J,seconds):
     if J.get('tool')=='lake.py':return steady(127,round((seconds-4)/(32*60/127)),0.),4
-    if 'bpm' in J:return steady(J['bpm'],size(J),0.),1
+    if 'bpm' in J:return steady(J['bpm'],size(J),FIRST),1
     # the ending tempo is not in the settings, so it is found from the length: the finished layers run one second past the last beat
     first=float(next(iter(J.values()))['bpm']);c=[e/2 for e in range(120,520)];best=min(c,key=lambda e:(round(abs(climb(J,e)[-1]+1-seconds),2),abs(e-first)));return climb(J,best),1
 def squeeze(b,tol=.0015):
