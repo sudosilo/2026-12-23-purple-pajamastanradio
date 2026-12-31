@@ -94,7 +94,7 @@ function takeAd() {
   picked.set(a.id, Date.now()); sincePromo = 0; lastBreak = Date.now(); return asItem(a);
 }
 const minutesDue = () => settings.promoMinutes > 0 && Date.now() - lastBreak >= settings.promoMinutes * 6e4;
-let bag = [], sincePromo = 0, sinceDj = 0, played = [], djTurn = 0, lastId = '', lastHour = -1, queued = [];
+let lastDj = Date.now(), bag = [], sincePromo = 0, sinceDj = 0, played = [], djTurn = 0, lastId = '', lastHour = -1, queued = [];
 // PURPLE EDIT: your own play order. The list is every song, and new songs join at the end.
 let order = load('order.json', []), orderAt = load('orderat.json', '');
 function songList() {
@@ -136,8 +136,9 @@ const brain = {
     return settings.breakIn && minutesDue() && at > 60 && (library[song.id]?.seconds || 0) > 600 ? takeAd() : null;
   },
   junction(cur, next) {
-    if (!settings.djEvery || sinceDj < settings.djEvery) return null;
-    sinceDj = 0; const heard = played.slice(-settings.djEvery); played = [];
+    // PURPLE EDIT: the mixes here run 40 minutes, so the DJ also comes on when half an hour has gone by
+    if (!settings.djEvery || (sinceDj < settings.djEvery && Date.now() - lastDj < 18e5)) return null;
+    sinceDj = 0; lastDj = Date.now(); const heard = played.slice(-settings.djEvery); played = [];
     return makeLine(heard, next.kind === 'song' ? next.title : '');
   },
 };
@@ -175,12 +176,23 @@ async function makeLine(heard, next, force = false) {
   const c = clips[djTurn++ % clips.length]; said.unshift({ t: Date.now(), text: c.title, by: 'recorded clip' }); said.length = Math.min(said.length, 20);
   return decodeVoice(join(DATA, 'dj', c.name));
 }
+// PURPLE EDIT: a key with no voice picked left the DJ silent. Now it gets a voice by itself, says one test line, and the result shows on the desk.
+let djCheck = load('djcheck.json', { ok: false, why: '', sig: '' }), checking = false;
+async function wakeDj() {
+  if (checking) return; checking = true; try {
+    if (!settings.voiceKey) { djCheck = { ok: false, why: 'No ElevenLabs key yet', sig: '' }; return; }
+    if (!settings.voiceId) { let v = []; try { v = await maker.voiceList(settings.voiceKey); } catch {} const best = ['Brian', 'George', 'Bill', 'Roger', 'Charlie'].map(n => v.find(x => !x.mine && x.name.startsWith(n))).find(Boolean); settings.voiceId = settings.adVoice || best?.id || v[0]?.id || 'nPczCjzI2devNBz1zQrb'; save('settings.json', settings); }
+    const sig = createHash('sha256').update([settings.voiceKey, settings.voiceId, settings.voiceModel].join()).digest('hex').slice(0, 16); if (djCheck.ok && djCheck.sig === sig) return;
+    try { const t = 'This is your DJ. Mic check.', pcm = await decodeVoice(await speak(t, settings)); if (!pcm) throw new Error('The voice came back empty'); spent.chars += t.length; save('spent.json', spent); djCheck = { ok: true, why: '', sig }; } catch (e) { djCheck = { ok: false, why: e.message, sig }; problem('DJ: ' + e.message); }
+  } finally { checking = false; djCheck.at = Date.now(); save('djcheck.json', djCheck); }
+}
+setTimeout(wakeDj, 1500);
 let making = false;
 async function talkNow() {
   if (making || mixer.talking) return 'The DJ is already on it';
   if (mixer.current?.kind !== 'song') return 'The DJ needs a song playing first';
   making = true;
-  try { const pcm = await makeLine(played.slice(-settings.djEvery), '', true); if (!pcm) return 'The DJ needs a voice key or a recorded clip first'; mixer.say(pcm); return ''; }
+  try { const pcm = await makeLine(played.slice(-settings.djEvery), '', true); if (!pcm) return problems.find(p => p.m.startsWith('DJ: ') && Date.now() - p.t < 60000)?.m.slice(4) || 'The DJ needs a voice key or a recorded clip first'; mixer.say(pcm); lastDj = Date.now(); return ''; }
   catch (e) { return e.message; } finally { making = false; }
 }
 
@@ -200,7 +212,7 @@ const every = (ms, f) => setInterval(f, ms).unref();
 every(5000, () => songCrowd.push(total()));
 every(30000, poll); every(60000, scan); every(36e5, learn); every(6e5, countLinks);
 every(60000, () => { const h = { t: Date.now(), n: total(), s: Object.fromEntries(liveSites().map(x => [x.name, x.count])), song: mixer.current?.title || '' }; history.push(h); history = history.slice(-1440); appendFileSync(join(DATA, 'listeners.jsonl'), JSON.stringify(h) + '\n'); });
-every(1000, () => { const d = new Date(), h = d.getUTCHours(); if (lastHour < 0) lastHour = h; if (h !== lastHour && mixer.current?.kind === 'song') { lastHour = h; if (settings.hourly && d.getUTCMinutes() < 5) talkNow().then(problem); } });
+every(1000, () => { const d = new Date(), h = d.getUTCHours(); if (lastHour < 0) lastHour = h; if (h !== lastHour && mixer.current?.kind === 'song') { lastHour = h; if (settings.hourly && d.getUTCMinutes() < 5 && djCheck.ok && (total() > 0 || !settings.onlyWithListeners)) talkNow().then(problem); } });
 
 /* ---------- ad numbers ---------- */
 let adLog = []; try { adLog = readFileSync(join(DATA, 'ads.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(p => p.t > Date.now() - 40 * 864e5); } catch {}
@@ -308,7 +320,7 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const signedIn = req => { const t = /(?:^|;\s*)desk=([\w-]+)/.exec(req.headers.cookie || '')?.[1]; return !!t && (sessions.get(sha(t)) || 0) > Date.now(); };
 const json = (res, code, v) => { const b = JSON.stringify(v); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(b); };
 const body = async (req, most = 100000) => { let s = ''; for await (const c of req) { s += c; if (s.length > most) throw Object.assign(new Error('Too big'), { code: 413 }); } try { return JSON.parse(s || '{}'); } catch { throw Object.assign(new Error('Bad request'), { code: 400 }); } };
-const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', ...(it?.kind === 'song' && bank.layersReady(it.id) ? { stems: true, at: Math.round(mixer.position * 100) / 100 } : {}), listeners: total(), servers: pools.open(), talking: !!mixer.voice, ...(bank.on ? { bank: bank.report() } : {}) }; };
+const pub = () => { const it = mixer.current; return { station: settings.stationName, title: it ? (it.kind === 'song' ? it.title : 'A word from the station') : '', kind: it?.kind || 'quiet', track: it?.kind === 'song' ? tag(it.id) : '', ...(it?.kind === 'song' && bank.layersReady(it.id) ? { stems: true, at: Math.round(mixer.position * 100) / 100 } : {}), listeners: total(), servers: pools.open(), dj: djCheck.ok, talking: !!mixer.voice, ...(bank.on ? { bank: bank.report() } : {}) }; };
 const hide = () => { const s = structuredClone(settings); for (const k of SECRETS) s[k] = !!s[k]; for (const x of s.sites) for (const k of SITE_SECRETS) x[k] = !!x[k]; return s; };
 const disk = async () => { const s = await fs.statfs(DATA); return s.bavail * s.bsize; };
 
@@ -457,7 +469,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/servers') { pools.set(String(b.host), !!b.allow); if (!b.allow) pipes.get(String(b.host))?.destroy(); return json(res, 200, { ok: true }); }
     if (p === '/api/skip') { mixer.skip(); return json(res, 200, { ok: true }); }
     if (p === '/api/talk') { const e = await talkNow(); return json(res, e ? 409 : 200, e ? { error: e } : { ok: true }); }
-    if (p === '/api/settings') { applySettings(b); return json(res, 200, hide()); }
+    if (p === '/api/settings') { applySettings(b); setTimeout(wakeDj, 50); return json(res, 200, hide()); }
     if (p === '/api/item') {
       const x = Object.hasOwn(library, b.id) && library[b.id]; if (!x) return json(res, 404, { error: 'That one is gone' });
       if (b.remove) { await fs.rm(join(DATA, x.kind, x.name), { force: true }); delete library[x.id]; bank.forget(x.vault); await stems.drop(x.id); }

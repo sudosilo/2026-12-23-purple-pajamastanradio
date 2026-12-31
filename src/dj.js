@@ -44,6 +44,6 @@ export async function writeScript(f, s) {
 export async function speak(text, s) {
   const r = await fetch(`${process.env.VOICE_BASE || 'https://api.elevenlabs.io'}/v1/text-to-speech/${encodeURIComponent(s.voiceId)}?output_format=mp3_44100_128`, { method: 'POST', signal: AbortSignal.timeout(20000),
     headers: { 'content-type': 'application/json', 'xi-api-key': s.voiceKey }, body: JSON.stringify({ text, model_id: s.voiceModel }) });
-  if (!r.ok) throw new Error(`ElevenLabs answered ${r.status}`);
+  if (!r.ok) { const d = (await r.json().catch(() => ({}))).detail, w = String(d?.status || d?.code || ''); throw new Error({ quota_exceeded: 'ElevenLabs says the account is out of credits', invalid_api_key: 'ElevenLabs says the key is wrong', missing_permissions: 'The ElevenLabs key is not allowed to make speech', voice_not_found: 'ElevenLabs does not have that voice' }[w] || `ElevenLabs answered ${r.status}${/^[a-z_]{3,40}$/.test(w) ? ', ' + w.replace(/_/g, ' ') : ''}`); }
   return Buffer.from(await r.arrayBuffer());
 }

@@ -5,7 +5,7 @@ const fx = f => fileURLToPath(new URL('./fx/' + f, import.meta.url)), wait = ms 
 test('whole station', { timeout: 150000 }, async t => {
   const seen = { voice: [], ai: [] }; let aiText = f => `It's ${f.time} with ${f.listeners.map(x => x.count + ' on ' + x.name).join(', ')}.`;
   const fake = http.createServer(async (q, r) => { let b = ''; for await (const c of q) b += c;
-    if (q.url.startsWith('/v1/text-to-speech/')) { seen.voice.push({ key: q.headers['xi-api-key'], ...JSON.parse(b) }); r.setHeader('content-type', 'audio/mpeg'); return r.end(readFileSync(fx('voice.mp3'))); }
+    if (q.url.startsWith('/v1/text-to-speech/')) { (/Mic check/.test(b) ? [] : seen.voice).push({ key: q.headers['xi-api-key'], ...JSON.parse(b) }); r.setHeader('content-type', 'audio/mpeg'); return r.end(readFileSync(fx('voice.mp3'))); }
     r.setHeader('content-type', 'application/json');
     if (q.url === '/v1/messages') { const f = JSON.parse(JSON.parse(b).messages[0].content); seen.ai.push(f); return r.end(JSON.stringify({ content: [{ type: 'text', text: aiText(f) }] })); }
     if (q.url.startsWith('/youtube/')) return r.end(JSON.stringify({ items: [{ liveStreamingDetails: { actualStartTime: 'x', concurrentViewers: '5' } }] }));

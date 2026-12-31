@@ -100,6 +100,8 @@ if ! grep -qF "$SPOT" "$CADDY"; then
   if caddy validate --config "$CADDY" --adapter caddyfile >/dev/null 2>&1; then systemctl reload caddy; else cp "$CADDY.before-spot" "$CADDY"; echo "Caddy refused the ad address, so its old settings were put back"; fi
 fi
 for i in $(seq 20); do curl -fs "http://127.0.0.1:$PORT/api/now" >/dev/null && break; [ "$i" = 20 ] && { echo "STOP: the station did not start"; journalctl -u station -n 15 --no-pager; exit 1; }; sleep 1; done
-echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Admin: $SITE/admin"; echo "Desk: $SITE/desk"; echo "Ad calendar: $SITE/ads"
+for i in $(seq 30); do [ -n "$(find "$DATA/djcheck.json" -newer /etc/systemd/system/station.service 2>/dev/null)" ] && break; sleep 1; done
+DJ="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("ON, the test line worked" if d.get("ok") else "OFF. "+(d.get("why") or "no answer yet"))' "$DATA/djcheck.json" 2>/dev/null || echo "OFF. No answer yet")"
+echo; echo "STATION IS RUNNING"; echo "Listen: $SITE"; echo "Admin: $SITE/admin"; echo "Desk: $SITE/desk"; echo "Ad calendar: $SITE/ads"; echo "Talking DJ: $DJ"
 [ -z "$PW" ] || echo "SAVE THIS, station desk password: $PW"
 df -h "$DATA" | tail -1; free -h | sed -n 2p; echo DONE
